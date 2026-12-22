@@ -8,6 +8,7 @@ banner() { printf '\033[2J\033[H\033[1;36m== %s ==\033[0m\n' "$1" > /dev/tty1 2>
 apt_install() {   # install packages; waits while the system's own updater holds the package lock
   export DEBIAN_FRONTEND=noninteractive
   say "installing $* ..."
+  lab_install "$@" && return 0          # through the lab server: works without a router
   for i in $(seq 1 40); do
     apt-get update -q >/dev/null 2>&1
     apt-get install -y -q "$@" >> "$LOG" 2>&1 && return 0

@@ -101,7 +101,8 @@ export class Lab extends EventEmitter {
   // --- editing -----------------------------------------------------------
   _newId(type) {
     const base = type.replace(/[^a-z0-9]/g, '');
-    for (let n = 1; ; n++) if (!this.objects[`${base}${n}`]) return `${base}${n}`;
+    // A card or USB drive taken off the desk leaves its disk in vms/<id> (undo needs it): a new one must not be given that number.
+    for (let n = 1; ; n++) if (!this.objects[`${base}${n}`] && !fs.existsSync(path.join(VMS, `${base}${n}`))) return `${base}${n}`;
   }
 
   addObject(type, pos = [0, 0, 0], props = {}, rotY = 0) {
