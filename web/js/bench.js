@@ -320,7 +320,8 @@ export class Bench {
         await this._create(o);
         this.api.onProgress?.(++built, fresh.length);
         // Building is heavy work: let the page draw and answer the pointer between objects.
-        if (performance.now() - breath > 24) { await new Promise(r => setTimeout(r)); breath = performance.now(); }
+        // (Behind the loading screen nobody sees those frames, so there only often enough to move the progress bar.)
+        if (performance.now() - breath > (this.ready ? 24 : 250)) { await new Promise(r => setTimeout(r)); breath = performance.now(); }
       }
       const e = this.entities.get(id);
       e.obj = o;

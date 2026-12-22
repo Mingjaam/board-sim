@@ -1,6 +1,7 @@
 // USB optical mouse, 115 x 62 x 38 mm. Units: metres, Y up.
 // Palm end toward +Z (the user), buttons / wheel / cable toward -Z.
 import * as THREE from 'three';
+import { Kit, slab, std } from './detail.js';
 
 const LEN = 0.115, WID = 0.062, HGT = 0.038;
 const BASE_Y = 0.0008;       // glide-pad thickness
@@ -36,7 +37,8 @@ const halfW = (u) => (WID / 2) * planRaw(u) / PLAN_MAX;
 function crown(u) {
   const hump = Math.sin(Math.PI * Math.pow(u, 1.38));
   const base = 0.36 - 0.14 * u;
-  return (HGT - SKIRT_Y) * (base + (1 - base) * hump) / 1.0;
+  const end = Math.pow(Math.max(0, 1 - Math.pow(Math.abs(2 * u - 1), 5)), 1 / 2.4);      // both ends roll over into the skirt
+  return (HGT - SKIRT_Y) * (base + (1 - base) * hump) * end;
 }
 // surface point: phi 0..PI across (0 = +X side, PI = -X side)
 function surf(u, phi, off = 0) {
@@ -47,9 +49,9 @@ function surf(u, phi, off = 0) {
   return [x, y, z];
 }
 function patch(u0, u1, p0, p1, nu, np, off, flip = false) {
-  const pos = [], idx = [];
+  const pos = [], idx = [], a0 = Math.acos(1 - 2 * u0), a1 = Math.acos(1 - 2 * u1);      // closer rows where the ends curve
   for (let i = 0; i <= nu; i++) for (let j = 0; j <= np; j++) {
-    pos.push(...surf(u0 + (u1 - u0) * i / nu, p0 + (p1 - p0) * j / np, off));
+    pos.push(...surf((1 - Math.cos(a0 + (a1 - a0) * i / nu)) / 2, p0 + (p1 - p0) * j / np, off));
   }
   const W = np + 1;
   for (let i = 0; i < nu; i++) for (let j = 0; j < np; j++) {
@@ -71,23 +73,28 @@ export function build(opts = {}) {
 
   const mBody = new THREE.MeshStandardMaterial({ color: 0x1a1b1e, roughness: 0.62, metalness: 0.05, side: THREE.DoubleSide });
   const mButton = new THREE.MeshStandardMaterial({ color: 0x222327, roughness: 0.32, metalness: 0.1, side: THREE.DoubleSide });
+  const mGloss = std(0x0d0e10, 0.18, 0.2, { side: THREE.DoubleSide });
   const mSeam = new THREE.MeshStandardMaterial({ color: 0x050505, roughness: 0.9, side: THREE.DoubleSide });
   const mRubber = new THREE.MeshStandardMaterial({ color: 0x2c2d31, roughness: 0.95 });
   const mPad = new THREE.MeshStandardMaterial({ color: 0xd8d8d4, roughness: 0.4 });
   const mBottom = new THREE.MeshStandardMaterial({ color: 0x111113, roughness: 0.8 });
   const mGlow = new THREE.MeshStandardMaterial({ color: 0x400000, emissive: 0xff1a10, emissiveIntensity: 1.8 });
 
-  const NU = 44, NP = 26;
+  const NU = 60, NP = 30;
 
   // --- shell ---------------------------------------------------------------------
   const gShell = part(inner, 'shell', '마우스 본체',
     '손바닥을 받치는 유선형 플라스틱 케이스입니다. 안에는 광학 센서와 버튼 스위치, USB 컨트롤러 기판이 들어 있습니다.');
-  gShell.add(mk(patch(0, 1, 0, Math.PI, NU, NP, 0), mBody));
+  // moulded pieces with real gaps between them, over a dark inner body
+  const U0 = 0.05, U1 = 0.47, UM = 0.335, GAP = 0.022, GAPW = 0.115, EDGE = 0.42, G = 0.0045, T = 0.016;
+  gShell.add(mk(patch(0, 1, 0, Math.PI, 36, 20, -0.0007), mSeam));
+  gShell.add(mk(patch(U1 + G, 1, 0, Math.PI, 40, NP, 0), mBody), mk(patch(0, U0 - G, 0, Math.PI, 8, NP, 0), mBody));
+  for (const [a, b] of [[0, EDGE - T], [Math.PI - EDGE + T, Math.PI]]) gShell.add(mk(patch(U0 - G, U1 + G, a, b, 26, 6, 0), mBody));
   // vertical skirt + bottom plate following the plan outline
   {
     const pos = [], idx = [];
     const ring = [];
-    for (let i = 0; i <= NU; i++) ring.push([halfW(i / NU), (i / NU - 0.5) * LEN]);
+    for (let i = 0; i <= NU; i++) { const u = (1 - Math.cos(Math.PI * i / NU)) / 2; ring.push([halfW(u), (u - 0.5) * LEN]); }
     const outline = [...ring.map(([w, z]) => [w, z]), ...ring.slice(1, -1).reverse().map(([w, z]) => [-w, z])];
     const n = outline.length;
     for (const [x, z] of outline) pos.push(x, SKIRT_Y, z, x, BASE_Y, z);
@@ -102,20 +109,15 @@ export function build(opts = {}) {
     gShell.add(mk(bg, mBottom, 0, BASE_Y, 0));
   }
 
-  // --- buttons (offset copies of the front of the shell) -----------------------------
-  const U0 = 0.035, U1 = 0.47, UM = 0.335, GAP = 0.03, GAPW = 0.105, EDGE = 0.42, OFF = 0.00045;
+  // --- buttons -----------------------------------------------------------------------
   const gL = part(inner, 'button-left', '왼쪽 버튼',
     '기본 클릭 버튼입니다. 아래의 마이크로 스위치가 눌리면 USB HID 리포트의 버튼 비트 0이 켜집니다.');
-  gL.add(mk(patch(U0, UM, Math.PI / 2 + GAPW, Math.PI - EDGE, 12, 12, OFF), mButton));
-  gL.add(mk(patch(UM, U1, Math.PI / 2 + GAP, Math.PI - EDGE, 6, 12, OFF), mButton));
+  gL.add(mk(patch(U0, UM, Math.PI / 2 + GAPW, Math.PI - EDGE, 18, 14, 0.0002), mButton), mk(patch(UM, U1, Math.PI / 2 + GAP, Math.PI - EDGE, 8, 14, 0.0002), mButton));
   const gR = part(inner, 'button-right', '오른쪽 버튼',
     '보조(컨텍스트 메뉴) 버튼입니다. USB HID 리포트의 버튼 비트 1로 전달됩니다.');
-  gR.add(mk(patch(U0, UM, EDGE, Math.PI / 2 - GAPW, 12, 12, OFF), mButton));
-  gR.add(mk(patch(UM, U1, EDGE, Math.PI / 2 - GAP, 6, 12, OFF), mButton));
-  // dark seam strip between the buttons and across their rear edge
-  gShell.add(mk(patch(U0 - 0.005, UM + 0.006, Math.PI / 2 - GAPW - 0.02, Math.PI / 2 + GAPW + 0.02, 14, 4, 0.00012), mSeam));
-  gShell.add(mk(patch(UM, U1 + 0.012, Math.PI / 2 - GAP - 0.012, Math.PI / 2 + GAP + 0.012, 6, 2, 0.00012), mSeam));
-  gShell.add(mk(patch(U1, U1 + 0.012, EDGE - 0.03, Math.PI - EDGE + 0.03, 2, 24, 0.00012), mSeam));
+  gR.add(mk(patch(U0, UM, EDGE, Math.PI / 2 - GAPW, 18, 14, 0.0002), mButton), mk(patch(UM, U1, EDGE, Math.PI / 2 - GAP, 8, 14, 0.0002), mButton));
+  // glossy spine around the wheel
+  gShell.add(mk(patch(U0, 0.115, Math.PI / 2 - GAPW + 0.02, Math.PI / 2 + GAPW - 0.02, 8, 6, 0), mGloss), mk(patch(0.30, UM - 0.004, Math.PI / 2 - GAPW + 0.02, Math.PI / 2 + GAPW - 0.02, 3, 6, 0), mGloss));
 
   // --- wheel ------------------------------------------------------------------------
   const uw = 0.21;
@@ -123,21 +125,15 @@ export function build(opts = {}) {
   const WR = 0.0095;
   const gWheel = part(inner, 'wheel', '스크롤 휠',
     '위아래로 굴려 화면을 스크롤하는 휠입니다. 회전은 엔코더가 읽어 HID 휠 값으로 보내고, 누르면 가운데 버튼(버튼 2)으로 동작합니다.');
-  const wheel = mk(new THREE.CylinderGeometry(WR, WR, 0.0068, 28), mRubber, 0, top[1] - WR + 0.0034, top[2]);
+  const tread = new THREE.Shape(); for (let i = 0; i < 90; i++) { const a = i / 90 * Math.PI * 2, r = WR + [0.0003, 0.0003, -0.0004][i % 3]; tread[i ? 'lineTo' : 'moveTo'](Math.cos(a) * r, Math.sin(a) * r); }
+  const wheel = mk(slab(tread, 0.0068, 0.0007, 1, -0.0034), mRubber, 0, top[1] - WR + 0.0034, top[2]);
   wheel.rotation.z = Math.PI / 2;
   gWheel.add(wheel);
-  const ridge = new THREE.BoxGeometry(0.0070, 0.0006, 0.0009);
-  for (let i = 0; i < 24; i++) {
-    const a = i / 24 * Math.PI * 2;
-    const r = mk(ridge, mSeam, 0, wheel.position.y + Math.sin(a) * WR, wheel.position.z + Math.cos(a) * WR);
-    r.rotation.x = -a + Math.PI / 2; r.castShadow = false;
-    gWheel.add(r);
-  }
 
   // --- underside ---------------------------------------------------------------------
   const gFeet = part(inner, 'feet', '글라이드 패드',
     '마우스가 책상 위에서 매끄럽게 미끄러지도록 바닥에 붙인 PTFE(테플론) 패드입니다.');
-  const padGeo = new THREE.CylinderGeometry(0.5, 0.5, BASE_Y, 20);
+  const padGeo = new THREE.CylinderGeometry(0.5, 0.5, BASE_Y, 32);
   for (const [x, z, sx, sz] of [[-0.012, -0.043, 0.014, 0.006], [0.012, -0.043, 0.014, 0.006], [0, 0.045, 0.028, 0.007]]) {
     const p = mk(padGeo, mPad, x, BASE_Y / 2, z);
     p.scale.set(sx, 1, sz);
@@ -156,9 +152,10 @@ export function build(opts = {}) {
   const gCable = part(inner, 'cable-exit', 'USB 케이블 인입부',
     '본체에 고정된 USB 케이블이 나오는 곳입니다. 끝의 USB-A 플러그를 보드에 꽂으면 HID 마우스로 인식됩니다.');
   const cableY = SKIRT_Y + 0.003;
-  const relief = mk(new THREE.CylinderGeometry(0.0028, 0.0022, 0.008, 12), mRubber, 0, cableY, -LEN / 2);
+  const relief = mk(new THREE.CylinderGeometry(0.0028, 0.0022, 0.008, 16), mRubber, 0, cableY, -LEN / 2);
   relief.rotation.x = Math.PI / 2;
   gCable.add(relief);
+  { const k = new Kit(); for (let i = 0; i < 3; i++) k.add(mRubber, new THREE.TorusGeometry(0.0024 + i * 0.0002, 0.0005, 6, 16), 0, cableY, -LEN / 2 - 0.0034 + i * 0.0014); k.into(gCable); }
 
   // --- finalise ---------------------------------------------------------------
   const box = new THREE.Box3().setFromObject(inner);

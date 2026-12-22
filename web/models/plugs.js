@@ -11,6 +11,7 @@
 // Units are meters. Dimensions come from the connector standards (see PLUG_DIMENSIONS).
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+import { Kit, cbox, extrude, slab, latheZ, lathe, sleeve, rrect, hole, poly, circle, crease, decal } from './detail.js';
 
 const mm = 1e-3;
 
@@ -157,13 +158,43 @@ function prism(pts, z0, z1, mat) {
 const rect = (w, h) => [[-w / 2, -h / 2], [w / 2, -h / 2], [w / 2, h / 2], [-w / 2, h / 2]];
 // ribbed strain relief from z0, tapering r0 -> r1; returns end z
 function strain(g, r0, r1, len, z0, mat = M.rubber) {
-  const n = 7;
-  for (let i = 0; i < n; i++) {
-    const a = r0 + (r1 - r0) * (i / n), b = r0 + (r1 - r0) * ((i + 1) / n);
-    const k = i % 2 ? 0.86 : 1;
-    g.add(cylZ(a * k, b * k, len / n, mat, z0 + (len * i) / n, 14));
-  }
+  const m = sh(new THREE.Mesh(sleeve(r0, r1, len, 4, 18), mat));
+  m.position.z = z0; g.add(m);
   return z0 + len;
+}
+/** Moulded grip: section w x h along Z from z0, waisted for the fingers, corner radius r. */
+function grip(g, w, h, z0, len, r, mat, { waist = 0.94, tail = 0.8 } = {}) {
+  const st = [[0, 0.93], [0.035, 1], [0.3, 1], [0.5, waist], [0.72, 1], [0.86, 0.97], [0.965, tail + 0.06], [1, tail]], n = 5, P = [];
+  const ring = ([t, k]) => {
+    const X = w * k / 2, Y = h * (1 - (1 - k) * 0.7) / 2, q = Math.min(r * k, X, Y), out = [];
+    for (let c = 0; c < 4; c++) for (let i = 0; i <= n; i++) { const a = (c + i / n) * Math.PI / 2; out.push([(c === 0 || c === 3 ? 1 : -1) * (X - q) + Math.cos(a) * q, (c < 2 ? 1 : -1) * (Y - q) + Math.sin(a) * q, z0 + len * t]); }
+    return out;
+  };
+  const R = st.map(ring), N = R[0].length;
+  for (let i = 0; i < R.length - 1; i++) for (let j = 0; j < N; j++) { const q = (j + 1) % N, a = R[i][j], b = R[i][q], c = R[i + 1][q], d = R[i + 1][j]; P.push(...a, ...b, ...c, ...a, ...c, ...d); }
+  for (const [k, f] of [[0, 1], [R.length - 1, 0]]) for (let j = 1; j < N - 1; j++) P.push(...R[k][0], ...(f ? R[k][j + 1] : R[k][j]), ...(f ? R[k][j] : R[k][j + 1]));
+  const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(P, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(P.length / 3 * 2), 2));
+  g.add(sh(new THREE.Mesh(crease(geo, 46), mat)));
+}
+/** Raised finger ribs across the top and bottom of a grip. */
+function ribs(g, w, h, z, n, mat = M.rubber, gap = 1.3 * mm) {
+  const k = new Kit();
+  for (let i = 0; i < n; i++) for (const s of [-1, 1]) k.add(mat, cbox(w, 0.5 * mm, 0.6 * mm, 0.2 * mm), 0, s * (h / 2 - 0.1 * mm), z + i * gap);
+  k.into(g);
+}
+const marks = {};
+/** Moulded-in symbol on the top of a plug. */
+function emblem(g, kind, w, d, y, z) {
+  if (typeof document === 'undefined') return;
+  marks[kind] ||= canvasTex(256, 256, (c, W) => {
+    c.strokeStyle = c.fillStyle = '#6c7076'; c.lineWidth = 12; c.lineCap = 'round'; c.textAlign = 'center'; c.textBaseline = 'middle';
+    if (kind === 'usb') {
+      c.beginPath(); c.moveTo(128, 226); c.lineTo(128, 40); c.moveTo(128, 176); c.lineTo(78, 136); c.lineTo(78, 104); c.moveTo(128, 146); c.lineTo(178, 108); c.lineTo(178, 82); c.stroke();
+      c.beginPath(); c.arc(128, 222, 22, 0, 7); c.arc(78, 96, 15, 0, 7); c.fill(); c.fillRect(163, 58, 30, 30); c.beginPath(); c.moveTo(128, 8); c.lineTo(104, 48); c.lineTo(152, 48); c.fill();
+    } else { c.font = `bold ${kind.length > 3 ? 74 : 104}px Arial`; c.fillText(kind, W / 2, W / 2); }
+  });
+  const m = decal(w, d, marks[kind], { clear: true }); m.rotation.x = -Math.PI / 2; m.position.set(0, y, z); g.add(m);
 }
 function canvasTex(w, h, draw) {
   if (typeof document === 'undefined') return null;
@@ -195,28 +226,31 @@ function part(id, name, desc, ...children) {
 // ---------------------------------------------------------------- builders
 // Each returns { exit: z | null, radius, depth, color }.
 
-function usbAMetal(g, depth = 11.75 * mm, back = 0.8 * mm) {
-  // 12.0 x 4.5 mm shell, 0.3 mm sheet; plastic tongue fills the lower half
-  g.add(hollow(rect(12 * mm, 4.5 * mm), 0.3 * mm, -depth, back, M.nickelIn));
-  g.add(box(11.2 * mm, 1.85 * mm, depth - 0.6 * mm, M.white, 0, -0.98 * mm, -(depth - 0.6 * mm) / 2));
+export function usbAMetal(g, depth = 11.75 * mm, back = 0.8 * mm, tongue = M.white) {
+  // 12.0 x 4.5 mm shell, 0.3 mm sheet with a rolled edge; plastic tongue fills the lower half
+  const W = 12 * mm, H = 4.5 * mm, t = 0.3 * mm, k = new Kit();
+  const s = rrect(W, H, 0.45 * mm); s.holes.push(hole(W - 2 * t, H - 2 * t, 0.2 * mm));
+  k.add(M.nickelIn, extrude(s, depth + back, 0.08 * mm, 3, -depth));
+  k.add(tongue, cbox(11.2 * mm, 1.85 * mm, depth - 0.6 * mm, 0.15 * mm), 0, -0.98 * mm, -(depth - 0.6 * mm) / 2);
+  for (const sy of [1, -1]) for (const sx of [1, -1]) k.add(M.dark, new THREE.PlaneGeometry(2.5 * mm, 2.0 * mm), sx * 2.9 * mm, sy * (H / 2 + 0.012 * mm), -depth + 5.2 * mm, -sy * Math.PI / 2);
+  k.add(M.dark, new THREE.PlaneGeometry(0.12 * mm, depth - 0.6 * mm), 0, -H / 2 - 0.012 * mm, -depth / 2, Math.PI / 2);        // folded seam on the underside
+  for (const sx of [1, -1]) k.add(M.nickelIn, cbox(1.4 * mm, 0.1 * mm, 1.3 * mm, 0.04 * mm), sx * 2.9 * mm, H / 2 - 0.02 * mm, -1.7 * mm);
+  k.add(M.dark, new THREE.PlaneGeometry(11.4 * mm, 3.9 * mm), 0, 0, back - 0.5 * mm, 0, Math.PI);
+  k.into(g);
   const contacts = part('usb-a-contacts', 'USB 접점 (VBUS · D− · D+ · GND)',
     '바깥쪽 긴 두 접점이 5V 전원과 접지, 안쪽 짧은 두 접점이 데이터 선입니다. 전원 접점이 더 길어서 꽂을 때 전원이 먼저 연결됩니다.');
-  for (const [x, l] of [[-3.5, 7.4], [-1.0, 6.4], [1.0, 6.4], [3.5, 7.4]]) {
-    contacts.add(box(1.0 * mm, 0.06 * mm, l * mm, M.gold, x * mm, -0.03 * mm, -depth + 1.2 * mm + (l * mm) / 2));
-  }
+  for (const [x, l] of [[-3.5, 7.4], [-1.0, 6.4], [1.0, 6.4], [3.5, 7.4]]) k.add(M.gold, new THREE.BoxGeometry(1.0 * mm, 0.06 * mm, l * mm), x * mm, -0.03 * mm, -depth + 1.2 * mm + (l * mm) / 2);
+  k.into(contacts);
   g.add(contacts);
-  for (const sy of [1, -1]) for (const sx of [1, -1]) {
-    g.add(box(2.5 * mm, 0.04 * mm, 2.0 * mm, M.dark, sx * 2.9 * mm, sy * 2.26 * mm, -depth + 5.2 * mm));
-  }
-  g.add(box(11.4 * mm, 3.9 * mm, 0.4 * mm, M.dark, 0, 0, back - 0.3 * mm));
 }
 
 function usbA(g) {
   const depth = 11.75 * mm;
   usbAMetal(g, depth);
-  g.add(rbox(16 * mm, 8 * mm, 22 * mm, 2 * mm, M.black, 0, 0, 0.6 * mm + 11 * mm));
-  g.add(box(9 * mm, 0.3 * mm, 10 * mm, M.rubber, 0, 4.0 * mm, 12 * mm));
-  const z = strain(g, 3.4 * mm, 2.5 * mm, 11 * mm, 22.4 * mm);
+  grip(g, 16 * mm, 8 * mm, 0.6 * mm, 22 * mm, 2 * mm, M.black, { tail: 0.72 });
+  ribs(g, 10 * mm, 7.7 * mm, 11.4 * mm, 4);
+  emblem(g, 'usb', 5.4 * mm, 5.4 * mm, 4.03 * mm, 5.6 * mm);
+  const z = strain(g, 3.3 * mm, 2.4 * mm, 11.2 * mm, 22.2 * mm);
   return { exit: z, radius: 2.0 * mm, depth, color: 0x18181a };
 }
 
@@ -232,14 +266,16 @@ function usbC(g) {
   };
   const outer = stadium(w, h);
   outer.holes.push(new THREE.Path(stadium(w - 0.5 * mm, h - 0.5 * mm).getPoints(8).reverse()));
-  const geo = new THREE.ExtrudeGeometry(outer, { depth: depth + 0.8 * mm, bevelEnabled: false, curveSegments: 8 });
-  geo.translate(0, 0, -depth);
+  const geo = extrude(outer, depth + 0.8 * mm, 0.08 * mm, 10, -depth);
   g.add(sh(new THREE.Mesh(geo, M.nickelIn)));
   // contact carrier inside (two rows of 12 spring contacts around a slot)
   g.add(box(7.0 * mm, 1.9 * mm, depth - 1.0 * mm, M.dark, 0, 0, -(depth - 1.0 * mm) / 2));
-  for (const sy of [1, -1]) g.add(box(6.2 * mm, 0.08 * mm, 0.5 * mm, M.gold, 0, sy * 0.45 * mm, -depth + 1.1 * mm));
-  g.add(rbox(12.2 * mm, 6.4 * mm, 19 * mm, 2.2 * mm, M.black, 0, 0, 0.8 * mm + 9.5 * mm));
-  const z = strain(g, 3.0 * mm, 2.2 * mm, 10 * mm, 19.6 * mm);
+  { const k = new Kit(); for (const sy of [1, -1]) for (let i = 0; i < 12; i++) k.add(M.gold, new THREE.BoxGeometry(0.26 * mm, 0.16 * mm, 2.2 * mm), (i - 5.5) * 0.5 * mm, sy * 0.92 * mm, -depth + 2 * mm); k.into(g); }
+  { const lip = sh(new THREE.Mesh(extrude(rrect(9.4 * mm, 3.7 * mm, 1.8 * mm), 0.6 * mm, 0.2 * mm, 6), M.rubber)); lip.position.z = 0.4 * mm; g.add(lip); }
+  grip(g, 12.2 * mm, 6.4 * mm, 0.8 * mm, 19 * mm, 2.6 * mm, M.black, { tail: 0.7 });
+  ribs(g, 7 * mm, 6.15 * mm, 9.2 * mm, 4, M.rubber, 1.2 * mm);
+  emblem(g, 'usb', 4.4 * mm, 4.4 * mm, 3.23 * mm, 4.8 * mm);
+  const z = strain(g, 2.7 * mm, 2.1 * mm, 10 * mm, 19.6 * mm);
   return { exit: z, radius: 1.8 * mm, depth, color: 0x18181a };
 }
 
@@ -250,8 +286,10 @@ function usbMicroB(g) {
   g.add(box(5.0 * mm, 0.6 * mm, depth - 0.8 * mm, M.black, 0, -0.35 * mm, -(depth - 0.8 * mm) / 2));
   for (let i = 0; i < 5; i++) g.add(box(0.3 * mm, 0.05 * mm, 3 * mm, M.gold, (i - 2) * 0.65 * mm, -0.03 * mm, -depth + 2.4 * mm));
   for (const sx of [1, -1]) g.add(box(0.7 * mm, 0.25 * mm, 0.9 * mm, M.nickel, sx * 1.6 * mm, 0.95 * mm, -depth + 2.2 * mm)); // latch hooks
-  g.add(rbox(10.6 * mm, 7.0 * mm, 18 * mm, 2 * mm, M.black, 0, 0, 0.6 * mm + 9 * mm));
-  const z = strain(g, 2.8 * mm, 2.0 * mm, 9 * mm, 18.4 * mm);
+  grip(g, 10.6 * mm, 7.0 * mm, 0.6 * mm, 18 * mm, 2 * mm, M.black, { tail: 0.72 });
+  ribs(g, 6 * mm, 6.75 * mm, 9 * mm, 4, M.rubber, 1.2 * mm);
+  emblem(g, 'usb', 4.4 * mm, 4.4 * mm, 3.53 * mm, 4.6 * mm);
+  const z = strain(g, 2.7 * mm, 2.0 * mm, 9 * mm, 18.4 * mm);
   return { exit: z, radius: 1.6 * mm, depth, color: 0x18181a };
 }
 
@@ -267,10 +305,11 @@ function hdmi(g) {
   g.add(contacts);
   for (const sx of [1, -1]) g.add(box(2.2 * mm, 0.04 * mm, 1.6 * mm, M.dark, sx * 3.6 * mm, 2.24 * mm, -depth + 4.8 * mm));
   g.add(box(13.2 * mm, 3.8 * mm, 0.4 * mm, M.dark, 0, 0, 0.7 * mm));
-  g.add(rbox(20.5 * mm, 10.5 * mm, 24 * mm, 2.2 * mm, M.black, 0, 0, 1.0 * mm + 12 * mm));
-  g.add(rbox(15 * mm, 9 * mm, 10 * mm, 2.5 * mm, M.black, 0, 0, 27 * mm));
-  g.add(box(11 * mm, 0.3 * mm, 9 * mm, M.rubber, 0, 5.25 * mm, 13 * mm));
-  const z = strain(g, 4.6 * mm, 3.5 * mm, 13 * mm, 31 * mm);
+  grip(g, 20.5 * mm, 10.5 * mm, 1 * mm, 26 * mm, 2.6 * mm, M.black, { tail: 0.74, waist: 0.95 });
+  grip(g, 14.6 * mm, 9 * mm, 26 * mm, 6.4 * mm, 2.6 * mm, M.black, { waist: 1, tail: 0.76 });
+  ribs(g, 12 * mm, 10.15 * mm, 13.4 * mm, 4, M.rubber, 1.6 * mm);
+  emblem(g, 'HDMI', 10 * mm, 10 * mm, 5.28 * mm, 7 * mm);
+  const z = strain(g, 4.4 * mm, 3.4 * mm, 12.6 * mm, 31.4 * mm);
   return { exit: z, radius: 3.0 * mm, depth, color: 0x18181a };
 }
 
@@ -285,11 +324,13 @@ function dp(g) {
     '포트 안쪽 홈에 걸려 케이블이 저절로 빠지지 않게 하는 금속 갈고리입니다. 플러그 윗면 버튼을 누르면 풀립니다.');
   for (const sx of [1, -1]) latch.add(box(1.4 * mm, 0.35 * mm, 1.2 * mm, M.nickel, sx * 4.2 * mm, 2.5 * mm, -depth + 3.2 * mm));
   latch.add(rbox(9 * mm, 1.2 * mm, 7 * mm, 0.5 * mm, std('dpBtn', 0x2c2c30, 0.5), 0, 5.6 * mm, 9 * mm));
+  { const k = new Kit(); for (let i = 0; i < 4; i++) k.add(M.rubber, cbox(7 * mm, 0.3 * mm, 0.5 * mm, 0.12 * mm), 0, 6.2 * mm - 0.12 * mm, (7.2 + i * 1.2) * mm); k.into(latch); }
   g.add(latch);
   g.add(box(15.4 * mm, 4.1 * mm, 0.4 * mm, M.dark, 0, 0, 0.7 * mm));
-  g.add(rbox(19.5 * mm, 11 * mm, 24 * mm, 2.2 * mm, M.black, 0, 0, 1.0 * mm + 12 * mm));
-  g.add(rbox(14 * mm, 9 * mm, 10 * mm, 2.5 * mm, M.black, 0, 0, 27 * mm));
-  const z = strain(g, 4.6 * mm, 3.5 * mm, 13 * mm, 31 * mm);
+  grip(g, 19.5 * mm, 11 * mm, 1 * mm, 26 * mm, 2.4 * mm, M.black, { tail: 0.74, waist: 0.96 });
+  grip(g, 14 * mm, 9 * mm, 26 * mm, 6.4 * mm, 2.6 * mm, M.black, { waist: 1, tail: 0.76 });
+  emblem(g, 'DP', 7 * mm, 7 * mm, 5.53 * mm, 18 * mm);
+  const z = strain(g, 4.4 * mm, 3.4 * mm, 12.6 * mm, 31.4 * mm);
   return { exit: z, radius: 3.0 * mm, depth, color: 0x18181a };
 }
 
@@ -297,8 +338,9 @@ function rj45(g) {
   // 8P8C plug: 11.68 wide, 8.30 high (latch on top, contacts at the bottom front), 21.5 long
   const depth = 13.5 * mm, W = 11.68 * mm, H = 8.3 * mm, L = 21.5 * mm;
   const zF = -depth, zB = zF + L;
-  const body = sh(new THREE.Mesh(new THREE.BoxGeometry(W, H, L), M.clear));
-  body.position.set(0, 0, (zF + zB) / 2);
+  const bk = new Kit(), half = extrude(rrect(W, H, 0.4 * mm), L, 0.35 * mm, 2, zF);
+  bk.add(M.clear, half); bk.add(M.clear, cbox(W - 1.2 * mm, 0.5 * mm, 1.2 * mm, 0.1 * mm), 0, H / 2 - 1.2 * mm, zB - 6 * mm); bk.add(M.clear, cbox(W - 1.2 * mm, 1.6 * mm, 1.5 * mm, 0.2 * mm), 0, 2.6 * mm, zB - 8.5 * mm);
+  const body = bk.into(new THREE.Group()).children[0];
   body.renderOrder = 2;
   const contacts = part('rj45-contacts', 'RJ45 접점 (8개)',
     '금도금된 8개의 칼날 접점이 케이블 심선을 찔러 연결(IDC)하고 잭의 스프링 핀과 맞닿습니다. 기가비트 이더넷은 4쌍 8가닥을 모두 사용합니다.');
@@ -332,8 +374,9 @@ function rj45(g) {
   latch.add(box(6.2 * mm, 1.2 * mm, 1.2 * mm, M.clear, 0, yT + 2.3 * mm, zF + 12.0 * mm)); // locking shoulders
   g.add(latch);
   // snagless boot + strain relief
-  g.add(rbox(12.4 * mm, 9.0 * mm, 9 * mm, 1.6 * mm, M.boot, 0, 0, zB + 3.5 * mm));
-  const z = strain(g, 4.2 * mm, 3.1 * mm, 14 * mm, zB + 7.5 * mm, M.boot);
+  grip(g, 12.4 * mm, 9.0 * mm, zB - 1 * mm, 9.2 * mm, 1.7 * mm, M.boot, { waist: 0.97, tail: 0.72 });
+  ribs(g, 7 * mm, 8.75 * mm, zB + 1.6 * mm, 3, M.boot, 1.5 * mm);
+  const z = strain(g, 4.1 * mm, 3.1 * mm, 13.5 * mm, zB + 8 * mm, M.boot);
   return { exit: z, radius: 2.75 * mm, depth, color: 0x9aa3ab };
 }
 
@@ -352,8 +395,13 @@ function dcBarrel(g) {
   bore.rotateX(Math.PI / 2); bore.translate(0, 0, -depth + 4 * mm);
   sleeve.add(new THREE.Mesh(bore, std('bore', 0xb8a060, 0.4, 1, { side: THREE.BackSide })));
   g.add(sleeve);
-  g.add(cylZ(4.6 * mm, 4.6 * mm, 3 * mm, M.black, 0.3 * mm, 24));
-  g.add(cylZ(4.6 * mm, 3.6 * mm, 16 * mm, M.black, 3.3 * mm, 24));
+  {
+    const k = new Kit(), p = [[0, 0.3], [4.2, 0.3], [4.6, 0.7], [4.6, 3.6]];
+    for (let i = 0; i < 5; i++) { const z = 4 + i * 1.5; p.push([4.6, z], [4.2, z + 0.25], [4.2, z + 0.75], [4.6, z + 1]); }
+    p.push([4.5, 12.5], [3.6, 18.6], [3.1, 19.3], [0, 19.3]);
+    k.add(M.black, latheZ(p.map(q => q.map(v => v * mm)), 28));
+    k.into(g);
+  }
   const z = strain(g, 3.0 * mm, 2.2 * mm, 10 * mm, 19.3 * mm);
   return { exit: z, radius: 1.8 * mm, depth, color: 0x18181a };
 }
@@ -361,9 +409,15 @@ function dcBarrel(g) {
 function acPlug(g) {
   // Round two-pin mains plug (type F outline): 4.8 mm pins on a 19 mm pitch.
   const depth = 19 * mm;
-  for (const s of [-1, 1]) { const pin = cylZ(2.4 * mm, 2.4 * mm, depth, M.nickel, -depth, 14); pin.position.x = s * 9.5 * mm; g.add(pin); }
-  g.add(cylZ(17.5 * mm, 17.5 * mm, 14 * mm, M.black, 0, 32));
-  g.add(cylZ(17.5 * mm, 9 * mm, 14 * mm, M.black, 14 * mm, 32));
+  for (const s of [-1, 1]) {
+    const k = new Kit(); k.add(M.nickel, latheZ([[0, -19], [1.2, -19], [2.1, -18.3], [2.4, -17.2], [2.4, 0]].map(q => q.map(v => v * mm)), 20), s * 9.5 * mm); k.add(M.black, latheZ([[2.4, -9.5], [2.42, -9.5], [2.42, 0]].map(q => q.map(v => v * mm)), 20), s * 9.5 * mm); k.into(g);
+  }
+  // moulded body: flat contact face, earth-clip slots at the sides, finger grooves, tapering neck
+  const k = new Kit(), prof = [[17.5, 1.2], [17.5, 4.6], [17, 5], [17, 5.8], [17.5, 6.2], [17.5, 7.6], [17, 8], [17, 8.8], [17.5, 9.2], [17.5, 12.6], [16.6, 15.4], [13.6, 20.6], [9.4, 25.4], [7.4, 28.4], [0, 28.4]];
+  k.add(M.black, latheZ([[0, 0], [16.6, 0], [17.5, 0.9], ...prof].map(q => q.map(v => v * mm)), 44));
+  for (const sy of [-1, 1]) { k.add(M.dark, cbox(6 * mm, 1.1 * mm, 9 * mm, 0.2 * mm), 0, sy * 17.0 * mm, 4.6 * mm); k.add(M.gold, cbox(4.2 * mm, 0.5 * mm, 8 * mm, 0.1 * mm), 0, sy * 17.24 * mm, 4.2 * mm); }
+  for (const sx of [-1, 1]) for (let i = 0; i < 4; i++) k.add(M.rubber, cbox(0.8 * mm, 9 * mm, 1 * mm, 0.3 * mm), sx * (15.7 - i * 1.55) * mm, 0, (16.4 + i * 2.1) * mm, 0, sx * -0.5);
+  k.into(g);
   const z = strain(g, 5 * mm, 3.6 * mm, 16 * mm, 28 * mm);
   return { exit: z, radius: 3.2 * mm, depth, color: 0x18181a };
 }
@@ -388,7 +442,7 @@ function microsd(g) {
   const depth = 12.5 * mm;
   const o = [[-5.5, 0.5], [-5.0, 0], [4.2, 0], [4.2, 4.4], [5.5, 5.9], [5.5, 7.5], [4.7, 7.9], [4.7, 9.0], [5.5, 9.6], [5.5, 14.5], [5.0, 15], [-5.0, 15], [-5.5, 14.5]];
   const shape = new THREE.Shape(o.map(([x, s]) => new THREE.Vector2(x * mm, s * mm)));
-  const geo = new THREE.ExtrudeGeometry(shape, { depth: 0.7 * mm, bevelEnabled: false });
+  const geo = extrude(shape, 0.7 * mm, 0.09 * mm, 2);
   geo.rotateX(Math.PI / 2); // s -> +Z, thickness -> -Y
   geo.translate(0, 0.35 * mm, -depth);
   g.add(sh(new THREE.Mesh(geo, M.black)));
@@ -430,10 +484,11 @@ function audio35(g) {
 function headerHousing(g, n, W, T, L, depth) {
   // female crimp housing; mouth at z = -depth, wires leave at z = L - depth
   const z0 = -depth, zc = z0 + L / 2;
-  g.add(box(W, T, L, M.black, 0, 0, zc));
+  { const m = sh(new THREE.Mesh(cbox(W, T, L, 0.25 * mm), M.black)); m.position.z = zc; g.add(m); }
   for (let i = 0; i < n; i++) {
     const x = (i - (n - 1) / 2) * 2.54 * mm;
-    g.add(box(1.0 * mm, 1.0 * mm, 0.1 * mm, M.dark, x, 0, z0 - 0.03 * mm));       // pin entry
+    g.add(box(1.5 * mm, 1.5 * mm, 0.06 * mm, M.rubber, x, 0, z0)); g.add(box(1.0 * mm, 1.0 * mm, 0.1 * mm, M.dark, x, 0, z0 - 0.03 * mm));       // pin entry
+    g.add(box(1.7 * mm, 0.04 * mm, 3 * mm, M.dark, x, T / 2, z0 + 3.4 * mm));
     g.add(box(1.3 * mm, 0.08 * mm, 2.4 * mm, M.nickel, x, T / 2, z0 + 3.4 * mm)); // crimp latch window
   }
   return z0 + L;
@@ -499,7 +554,7 @@ function m2e(g) {
   });
   const shield = part('m2-shield', 'RF 실드 캔',
     '무선 칩셋과 RF 회로를 덮어 전자파 간섭을 막는 금속 덮개입니다. 위에 모델·인증 정보 라벨이 붙어 있습니다.');
-  shield.add(box(17 * mm, 1.4 * mm, 15 * mm, M.nickel, -1.2 * mm, T / 2 + 0.7 * mm, 9.5 * mm));
+  { const m = sh(new THREE.Mesh(cbox(17 * mm, 1.4 * mm, 15 * mm, 0.25 * mm), M.nickel)); m.position.set(-1.2 * mm, T / 2 + 0.7 * mm, 9.5 * mm); shield.add(m); }
   shield.add(labelTop(16 * mm, 14 * mm, tex, 0xd9dcdf, -1.2 * mm, T / 2 + 1.41 * mm, 9.5 * mm));
   g.add(shield);
   const ufl = part('m2-ufl', 'U.FL 안테나 단자 (MAIN · AUX)',

@@ -4,6 +4,7 @@
 // DC lead leaves the +Z end. Lowest point y = 0, origin at the footprint centre.
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+import { Kit, extrude, latheZ, rrect, cbox, sleeve } from './detail.js';
 
 const mm = 1e-3;
 const _mats = {};
@@ -72,7 +73,14 @@ export function build(opts = {}) {
 
   const body = part('psu-body', 'SMPS 본체',
     `교류 220V를 직류 5V로 바꾸는 스위칭 전원 회로(정류기·변압기·제어 IC)가 들어 있습니다. 최대 ${v.amps}A(${v.watts}W)까지 공급합니다.`);
-  body.add(rbox(W, H, L, 4 * mm, shell, 0, H / 2, 0));
+  {
+    // two ultrasonically welded halves with a groove between them, grip ribs along the sides
+    const k = new Kit(), sec = (d, r) => rrect(W - d, H - d, r, 0, H / 2);
+    k.add(shell, extrude(sec(0, 4 * mm), L * 0.34, 1.1 * mm, 7, -L / 2)); k.add(shell, extrude(sec(0, 4 * mm), L * 0.66 - 0.5 * mm, 2 * mm, 7, -L * 0.16 + 0.5 * mm));
+    k.add(rubber, extrude(sec(1 * mm, 3.6 * mm), 3 * mm, 0, 7, -L * 0.16 - 1.2 * mm));
+    for (const s of [-1, 1]) for (let i = 0; i < 9; i++) k.add(shell, cbox(0.7 * mm, 14 * mm, 1 * mm, 0.3 * mm), s * (W / 2 - 0.2 * mm), H / 2, (-4 + i * 2.6) * mm);
+    k.into(body);
+  }
   const tex = canvasTex(512, 640, (c, w, h) => {
     c.fillStyle = '#1a1b1e'; c.fillRect(0, 0, w, h);
     c.strokeStyle = '#9aa0a8'; c.lineWidth = 3; c.strokeRect(14, 14, w - 28, h - 28);
@@ -105,13 +113,11 @@ export function build(opts = {}) {
 
   const ac = part('psu-ac-pins', 'AC 플러그 핀 (220V)',
     '멀티탭이나 벽 콘센트에 꽂는 둥근 두 핀입니다. 지름 4.8 mm, 간격 19 mm의 한국·유럽형 규격입니다.');
-  ac.add(rbox(37 * mm, 24 * mm, 8 * mm, 3 * mm, shell, 0, H / 2, -L / 2 - 1 * mm));
+  { const k = new Kit(); k.add(shell, extrude(rrect(37 * mm, 24 * mm, 9 * mm, 0, H / 2), 6 * mm, 0.8 * mm, 10, -L / 2 - 5 * mm)); k.into(ac); }
   const zFace = -L / 2 - 5 * mm;
   for (const s of [1, -1]) {
-    const pin = cylZ(2.4 * mm, 2.4 * mm, 18 * mm, brass, zFace - 18 * mm, 16);
-    const tipc = cylZ(1.5 * mm, 2.4 * mm, 1 * mm, brass, zFace - 19 * mm, 16);
-    pin.position.set(s * 9.5 * mm, H / 2, 0); tipc.position.set(s * 9.5 * mm, H / 2, 0);
-    ac.add(pin, tipc);
+    const k = new Kit(); k.add(brass, latheZ([[0, -19], [1.2, -19], [2.1, -18.3], [2.4, -17.2], [2.4, 0]].map(q => q.map(v => v * mm)), 20), s * 9.5 * mm, H / 2, zFace);
+    k.add(shell, latheZ([[2.43 * mm, -9.5 * mm], [2.43 * mm, 0], [3.4 * mm, 0]], 20), s * 9.5 * mm, H / 2, zFace + 0.02 * mm); k.into(ac);
   }
   inner.add(ac);
 
@@ -122,13 +128,8 @@ export function build(opts = {}) {
 
   const lead = part('psu-lead', 'DC 출력선',
     `본체에 고정된 1.5 m 출력 케이블입니다. 끝의 ${v.out} 플러그를 ${v.board} 전원 입력에 꽂습니다.`);
-  const yC = 11 * mm, zs = L / 2 - 0.5 * mm, n = 7, sl = 13 * mm;
-  for (let i = 0; i < n; i++) {
-    const a = 3.6 - (1.4 * i) / n, b = 3.6 - (1.4 * (i + 1)) / n, k = i % 2 ? 0.86 : 1;
-    const m = cylZ(a * k * mm, b * k * mm, sl / n, rubber, zs + (sl * i) / n, 14);
-    m.position.y = yC;
-    lead.add(m);
-  }
+  const yC = 11 * mm, zs = L / 2 - 0.5 * mm, sl = 13 * mm;
+  { const m = sh(new THREE.Mesh(sleeve(3.7 * mm, 2.2 * mm, sl, 4, 18), rubber)); m.position.set(0, yC, zs); lead.add(m); }
   inner.add(lead);
 
   // recentre the footprint on the origin
