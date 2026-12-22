@@ -1,0 +1,13 @@
+<section id="arch" class="light" data-transition="fade">
+<p class="eyebrow">구조</p>
+<h2>화면은 상태만 고치고, 서버가 실제로 만듭니다</h2>
+<div class="layers">
+<div class="layer"><h3>화면</h3><p class="body">웹 판 (Three.js)<br>Unity 판 (Windows 앱)</p><p class="tag">배치와 연결을 편집</p></div>
+<p class="arrow">→</p>
+<div class="layer strong"><h3>서버</h3><p class="body">Node.js<br>연결 상태를 부팅·장치 꽂기·네트워크 링크로 변환</p><p class="tag">팔의 물리 · 카메라 영상도 여기서 계산</p></div>
+<p class="arrow">→</p>
+<div class="layer"><h3>보드</h3><p class="body">QEMU ARM64 가상 머신<br>보드 한 대에 한 개</p><p class="tag">실제 Ubuntu 18.04 / 22.04</p></div>
+</div>
+<p class="foot">두 화면은 같은 서버에 접속합니다. 한쪽에서 옮긴 부품이 다른 쪽에 바로 보입니다.</p>
+<aside>3계층. 화면은 무엇이 어디에 꽂혔는지만 서버에 알린다. 서버가 그것을 가상 머신의 실제 장치 구성으로 바꾼다.</aside>
+</section>

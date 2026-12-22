@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>모델 미리보기</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #20242b; overflow: hidden; font: 12px/1.4 system-ui, sans-serif; color: #dde; }
+  #info { position: fixed; left: 8px; top: 8px; background: #000a; padding: 6px 8px; border-radius: 4px; white-space: pre; max-height: 96vh; overflow: auto; }
+  .tag { position: absolute; transform: translate(-50%, -50%); background: #000c; color: #7fe3ff; padding: 1px 4px; border-radius: 3px; font-size: 10px; pointer-events: none; white-space: nowrap; }
+</style>
+<script type="importmap">
+{ "imports": { "three": "/node_modules/three/build/three.module.js", "three/addons/": "/node_modules/three/examples/jsm/" } }
+</script>
+</head>
+<body>
+<div id="info"></div>
+<script type="module">
+// Model preview / inspection page.
+//   ?m=<module name in web/models>   e.g. ?m=jetson_nano
+//   &fn=<export name>                default "build"
+//   &arg=<string argument>           e.g. plugs.js: ?m=plugs&fn=buildPlug&arg=usb-a
+//   &glb=<url>                       load a GLB instead of a module
+//   &view=iso|top|bottom|front|back|left|right   camera preset (default iso)
+//   &labels=1                        draw port labels
+//   &dist=<multiplier>               camera distance multiplier
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+
+const q = new URLSearchParams(location.search);
+const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+renderer.setPixelRatio(1);
+renderer.setSize(innerWidth, innerHeight);
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+document.body.appendChild(renderer.domElement);
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x20242b);
+scene.environment = new THREE.PMREMGenerator(renderer).fromScene(new RoomEnvironment(), 0.04).texture;
+const key = new THREE.DirectionalLight(0xffffff, 1.6); key.position.set(0.3, 0.6, 0.4); scene.add(key);
+const camera = new THREE.PerspectiveCamera(35, innerWidth / innerHeight, 0.001, 50);
+const controls = new OrbitControls(camera, renderer.domElement);
+const info = document.getElementById('info');
+
+let obj;
+try {
+  if (q.get('glb')) {
+    obj = (await new GLTFLoader().loadAsync(q.get('glb'))).scene;
+  } else {
+    const mod = await import(`./models/${q.get('m')}.js`);
+    const fn = q.get('fn') || 'build';
+    obj = await mod[fn](q.get('arg') ?? undefined);
+  }
+} catch (e) {
+  info.textContent = 'ERROR: ' + (e.stack || e);
+  document.title = 'ERROR';
+  throw e;
+}
+scene.add(obj);
+const box = new THREE.Box3().setFromObject(obj);
+const size = box.getSize(new THREE.Vector3());
+const center = box.getCenter(new THREE.Vector3());
+const r = Math.max(size.x, size.y, size.z) * (parseFloat(q.get('dist')) || 1.5);
+const dirs = { iso: [0.8, 0.9, 1], top: [0, 1, 0.0001], bottom: [0, -1, 0.0001], front: [0, 0.15, 1], back: [0, 0.15, -1], left: [-1, 0.15, 0], right: [1, 0.15, 0] };
+const d = new THREE.Vector3(...(dirs[q.get('view')] || dirs.iso)).normalize().multiplyScalar(r * 1.6);
+camera.position.copy(center).add(d);
+controls.target.copy(center); controls.update();
+const grid = new THREE.GridHelper(Math.ceil(r * 40) / 10, Math.ceil(r * 40), 0x445566, 0x2c333d); grid.position.y = box.min.y - 1e-4;
+if (q.get('view') !== 'bottom') scene.add(grid);
+
+const ports = obj.userData.ports || [];
+const tags = [];
+if (q.get('labels')) {
+  for (const p of ports) {
+    const a = new THREE.ArrowHelper(new THREE.Vector3(...p.dir), new THREE.Vector3(...p.pos), r * 0.12, 0x00e5ff, r * 0.03, r * 0.02);
+    obj.add(a);
+    const el = document.createElement('div'); el.className = 'tag'; el.textContent = p.id; document.body.appendChild(el);
+    tags.push([el, new THREE.Vector3(...p.pos).addScaledVector(new THREE.Vector3(...p.dir), r * 0.14)]);
+  }
+}
+let meshes = 0, tris = 0; const parts = new Set();
+obj.traverse(o => { if (o.isMesh) { meshes++; const g = o.geometry; tris += (g.index ? g.index.count : g.attributes.position.count) / 3; } if (o.userData.part) parts.add(o.userData.part.id); });
+info.textContent = `size(mm) ${(size.x * 1e3).toFixed(1)} x ${(size.y * 1e3).toFixed(1)} x ${(size.z * 1e3).toFixed(1)}\nmin(mm) ${(box.min.x * 1e3).toFixed(1)}, ${(box.min.y * 1e3).toFixed(1)}, ${(box.min.z * 1e3).toFixed(1)}\nmeshes ${meshes}  tris ${Math.round(tris)}\nports ${ports.length}  parts ${parts.size}`;
+
+function frame() {
+  controls.update();
+  renderer.render(scene, camera);
+  for (const [el, v] of tags) {
+    const p = v.clone().applyMatrix4(obj.matrixWorld).project(camera);
+    el.style.left = ((p.x + 1) / 2 * innerWidth) + 'px'; el.style.top = ((1 - p.y) / 2 * innerHeight) + 'px';
+  }
+  requestAnimationFrame(frame);
+}
+frame();
+document.title = 'READY';
+</script>
+</body>
+</html>

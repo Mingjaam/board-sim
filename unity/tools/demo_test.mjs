@@ -1,0 +1,10 @@
+import { open, Clip, sleep } from './demo_lib.mjs';
+const out = process.argv[2];
+const { browser, page } = await open();
+await page.evaluate(() => window.lab.bench.camera.position.set(2.4, 2.0, 3.6));
+await page.evaluate(() => window.demoCam([{ p: [2.4, 2.0, 3.6], t: [-0.2, 0.2, 0.3] }], 0.5));
+const c = new Clip(page, out, 'test'); await c.start();
+await page.evaluate(() => window.demoCap('시연', '보드 실험실', '실제 ARM64 리눅스가 보드마다 부팅되는 3D 가상 실험실'));
+await page.evaluate(() => window.demoCam([{ p: [0.2, 1.7, 3.3], t: [-0.3, 0.2, 0.2] }, { p: [-1.6, 1.3, 2.6], t: [-0.8, 0.2, 0.3] }], 8));
+await c.stop();
+await browser.close();

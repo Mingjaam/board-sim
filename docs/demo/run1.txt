@@ -1,0 +1,81 @@
+# 시연 영상 1: 제목, 전체, 보드, YOLO, 회로, 핀 라이브러리, 네트워크
+chatmin on
+shelf off
+tidy off
+gfx high
+cam 0.1 2.3 1.9 3.3 -0.2 0.2 0.3
+wait 3
+rec open C:/Users/Owner/Documents/민재/10_프로젝트/board_sim/docs/demo/clips/s01.mp4
+card clear | # 보드 실험실 | ## Board Lab · 실제 ARM64 리눅스가 보드마다 부팅되는 3D 가상 임베디드 실험실 | 시연 영상 · Unity 판으로 녹화 (웹 판도 같은 서버에 접속합니다)
+rec on
+camgo 14 0.3 1.7 3.2 -0.3 0.2 0.3 -2.3 1.5 2.9 -0.7 0.2 0.3
+wait 4.5
+card off
+wait 1.2
+cap 실험실 | 책상 위의 모든 것이 실제로 동작합니다 | 보드 6대 · 주변기기와 부품 39종 · 로봇팔 2대가 한 서버에서 동시에 실행됩니다
+camwait
+wait 0.8
+rec close
+
+rec open C:/Users/Owner/Documents/민재/10_프로젝트/board_sim/docs/demo/clips/s02.mp4
+rec on
+cap 핵심 ① | 보드마다 실제 OS가 따로 부팅됩니다 | 보드 하나가 ARM64 가상 머신 하나 · 각자의 OS 이미지, 호스트이름, IP 주소
+cam 4.5 -0.9 0.5 0.85 -0.45 0.03 0.0
+cam 8 0.1 0.5 0.9 0.1 0.03 0.05 1.05 0.5 0.9 0.75 0.03 0.05
+wait 1
+rec close
+
+rec open C:/Users/Owner/Documents/민재/10_프로젝트/board_sim/docs/demo/clips/s03.mp4
+rec on
+cap YOLO | 보드의 데스크톱에서 도는 YOLO 객체 인식 | 책상 위 카메라의 영상이 보드의 /dev/video0 으로 들어갑니다
+cam 4 -0.3 0.42 0.7 -0.72 0.14 -0.25
+move csicamera1 -0.62 -0.1 30
+wait 1.5
+facescreen monitor2
+wait 6
+cap YOLO | 카메라를 돌리면 인식 결과가 바뀝니다 | 화분 → TV → 시계 · 추론 가속기 사용
+move csicamera1 -0.62 -0.1 90
+wait 6
+move csicamera1 -0.62 -0.1 270
+wait 6
+rec close
+move csicamera1 -0.62 -0.1 324
+
+rec open C:/Users/Owner/Documents/민재/10_프로젝트/board_sim/docs/demo/clips/s04.mp4
+rec on
+cap 회로 실험 | 버튼을 누르면 보드의 프로그램이 LED와 부저를 켭니다 | 40핀 헤더의 GPIO · I2C 장치를 보드 OS가 실제 장치로 인식합니다
+cam 4 0.6 0.34 0.66 0.6 0.02 0.12
+cursor on
+pointid 0.9 sensorbutton1
+press sensorbutton1 3
+wait 1.2
+pointid 0.5 sensorbutton1
+press sensorbutton1 3
+wait 1
+cursor off
+rec close
+
+rec open C:/Users/Owner/Documents/민재/10_프로젝트/board_sim/docs/demo/clips/s05.mp4
+rec on
+cap 핀 라이브러리 | 초음파 거리 → 서보 각도 + OLED 표시 | Jetson.GPIO 로 쓴 실물용 코드가 수정 없이 동작합니다
+cam 4 0.0 0.27 0.8 0.0 0.03 0.33
+prop sensorhcsr041 dist 12
+wait 3.5
+prop sensorhcsr041 dist 95
+wait 3.5
+prop sensorhcsr041 dist 40
+wait 3
+rec close
+
+rec open C:/Users/Owner/Documents/민재/10_프로젝트/board_sim/docs/demo/clips/s06.mp4
+rec on
+cap 네트워크 | 케이블을 꽂은 대로 실제 패킷이 흐릅니다 | 직결 · 허브 · 공유기(DHCP) · Wi-Fi 를 자유롭게 구성하고 보드마다 IP 주소를 바꿀 수 있습니다
+cam 5 1.2 0.8 1.0 1.85 0.03 -0.12
+wait 4
+cap off
+drawer packets
+wait 7
+drawer off
+wait 0.8
+rec close
+quit

@@ -1,0 +1,35 @@
+# 서버에만 최신이 있는 큰 자료
+/images/
+/vms/
+
+# 받아서 쓰는 것
+node_modules/
+/.venv/
+/tools/qemu/
+/tools/dl/
+/tools/7zip/
+/tools/env/
+__pycache__/
+*.pyc
+
+# 비밀 값 (예시는 tools/remote.example.json)
+/tools/remote.json
+
+# Unity 가 만드는 것
+/unity/Library/
+/unity/Temp/
+/unity/Obj/
+/unity/Logs/
+/unity/UserSettings/
+/unity/Build/
+/unity/*.csproj
+/unity/*.sln
+
+# 시연 영상 원본
+/docs/demo/clips/
+/docs/demo/*.log
+*.mp4
+
+# 한글 임시 파일
+~$*
+*.tmp

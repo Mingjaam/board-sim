@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>보드 실험실</title>
+<link rel="stylesheet" href="/node_modules/@xterm/xterm/css/xterm.css">
+<link rel="stylesheet" href="/app.css">
+<script type="importmap">
+{ "imports": {
+  "three": "/node_modules/three/build/three.module.js",
+  "three/addons/": "/node_modules/three/examples/jsm/"
+} }
+</script>
+</head>
+<body>
+<canvas id="view"></canvas>
+<div id="loading" role="status"><div><b>보드 실험실</b><span id="loading-text">불러오는 중…</span><i><u id="loading-bar"></u></i></div></div>
+<div id="labels"></div>
+
+<!-- Details of the selected object; can be dragged anywhere. -->
+<section id="card" class="float" hidden>
+  <header><b id="card-title"></b><span class="grow"></span><button type="button" id="card-close" title="닫기">×</button></header>
+  <div id="card-body"></div>
+</section>
+
+<!-- Parts shelf: click to add in the middle of the view, or drag onto the desk. -->
+<aside id="parts" hidden>
+  <header><b>부품</b><span class="grow"></span><button type="button" id="parts-close" title="닫기 (Tab)">×</button></header>
+  <input type="search" placeholder="검색 (예: 모니터, 센서, 랜)" aria-label="부품 검색">
+  <div class="parts-list"></div>
+  <p class="muted">클릭하면 화면 가운데에 놓이고, 끌어다 놓으면 그 자리에 놓입니다.</p>
+</aside>
+<div id="ctx" hidden></div>
+
+<nav id="dock" aria-label="도구">
+  <button type="button" id="btn-parts" class="strong" title="부품 선반 열기/닫기 (Tab)">＋ 부품</button>
+  <span class="sep"></span>
+  <button type="button" data-view="home" title="기본 시점 (1)">기본</button>
+  <button type="button" data-view="top" title="위에서 보기 (2)">위</button>
+  <button type="button" data-view="front" title="정면에서 보기 (3)">정면</button>
+  <span class="sep"></span>
+  <button type="button" id="btn-undo" title="실행 취소 (Ctrl+Z)">↶</button>
+  <button type="button" id="btn-redo" title="다시 실행 (Ctrl+Shift+Z)">↷</button>
+  <button type="button" id="btn-layout" title="배치 저장·불러오기">배치</button>
+  <button type="button" id="btn-tidy" title="선 정리 모드 켜기/끄기 (G)">선 정리</button>
+  <button type="button" id="btn-bench" title="보드 연산 속도 측정">성능</button>
+  <button type="button" id="btn-gfx" title="화질: 자동(컴퓨터 성능에 맞춤) / 높음(그림자·광원 효과, 고해상도) / 낮음(가장 빠름)">화질</button>
+  <button type="button" id="btn-drawer">콘솔 · 패킷</button>
+  <button type="button" id="btn-help">조작법</button>
+</nav>
+
+<section id="layouts" class="float" hidden>
+  <header><b>배치</b><span class="grow"></span><button type="button" id="layouts-close" title="닫기">×</button></header>
+  <ul id="layout-list"></ul>
+  <form id="layout-save"><input id="layout-name" placeholder="이름 (예: 젯슨 2대 + 허브)" maxlength="40"><button>현재 배치 저장</button></form>
+</section>
+
+<section id="drawer" hidden>
+  <div id="drawer-tabs">
+    <button type="button" data-tab="console" class="on">시리얼 콘솔</button>
+    <button type="button" data-tab="packets">패킷</button>
+    <span id="drawer-title"></span>
+    <button type="button" id="drawer-close" title="닫기">×</button>
+  </div>
+  <div id="tab-console" class="tab"><div id="term"></div></div>
+  <div id="tab-packets" class="tab" hidden>
+    <table id="packets"><thead><tr><th>시각</th><th>케이블</th><th>종류</th><th>보낸 곳</th><th>받는 곳</th><th>크기</th><th>내용</th></tr></thead><tbody></tbody></table>
+  </div>
+</section>
+
+<div id="control-bar" hidden>
+  <span id="control-text"></span>
+  <button type="button" id="control-exit">조작 종료 (Ctrl+Alt+Q)</button>
+</div>
+
+<div id="offline" hidden>서버와 연결이 끊겼습니다. start.bat을 실행해 주세요.</div>
+<div id="hint"></div>
+<div id="tooltip" hidden></div>
+<div id="toasts"></div>
+<div id="vnc-pool" aria-hidden="true"></div>
+
+<dialog id="help">
+  <h2>조작법</h2>
+  <table>
+    <tr><td>부품 꺼내기</td><td>왼쪽 <b>부품 선반</b>(<kbd>Tab</kbd>)에서 클릭하거나 책상으로 끌어다 놓기. "세트"는 보드·SD·전원을 연결된 채로 한 번에 놓음</td></tr>
+    <tr><td>메뉴</td><td>물체나 빈 책상을 <b>오른쪽 클릭</b>: 그 자리에서 할 수 있는 일(뽑기, 돌리기, 복제, 화면 열기 등)</td></tr>
+    <tr><td>옮기기</td><td>물체를 끌기. 끄는 중 <b>휠</b>을 돌리면 회전</td></tr>
+    <tr><td>돌리기</td><td>선택하면 나오는 <b>파란 고리</b>를 끌기 (Shift: 15° 단위) · <kbd>Q</kbd> <kbd>E</kbd> 15°씩 · <kbd>R</kbd> 90°</td></tr>
+    <tr><td>꽂기</td><td>플러그를 끌어 파란 원 근처에 놓기, 플러그를 <b>클릭</b>한 뒤 파란 원을 <b>클릭</b>, 또는 물체 카드의 <b>"꽂을 곳 선택"</b> 목록에서 고르기</td></tr>
+    <tr><td>선 옮기기</td><td>케이블 <b>중간을 잡고 끌면</b> 선만 그 자리를 지나가게 옮겨짐. 여러 군데 잡을 수 있고, 선을 <b>더블클릭</b>하면 원래대로</td></tr>
+    <tr><td>뽑기</td><td>꽂힌 플러그를 <b>더블클릭</b>하거나 끌어내기</td></tr>
+    <tr><td>웹캠 영상</td><td>웹캠을 클릭하면 보는 장면이 카드에 나오고, "보드 모니터에 띄우기"로 보드 화면에 표시</td></tr>
+    <tr><td>전원</td><td>어댑터 본체를 <b>멀티탭</b>에 끌어다 꽂고, 멀티탭을 <b>더블클릭</b>해 스위치 켜기</td></tr>
+    <tr><td>보드 화면 쓰기</td><td>모니터를 더블클릭 → 키보드·마우스가 그 보드로 감. <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Q</kbd>로 나옴</td></tr>
+    <tr><td>시점</td><td>빈 곳 끌기: 회전 · 휠: 확대 · <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd>: 앞뒤·좌우 이동 (Shift: 빠르게) · <b>오른쪽 버튼 끌기</b>(또는 가운데 버튼, <kbd>Shift</kbd>+끌기): 이동 ·<kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd>: 기본/위/정면 · <kbd>F</kbd>: 선택한 물체로 · 빈 책상 <b>더블클릭</b>: 그곳으로 이동</td></tr>
+    <tr><td>여러 개 선택</td><td><kbd>Shift</kbd>+클릭으로 더하기/빼기, <kbd>Ctrl</kbd>+끌기로 범위 선택. 하나를 끌면 함께 움직임</td></tr>
+    <tr><td>되돌리기 · 복제</td><td><kbd>Ctrl</kbd>+<kbd>Z</kbd> 실행 취소 · <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd> 다시 실행 · <kbd>Ctrl</kbd>+<kbd>D</kbd> 복제</td></tr>
+    <tr><td>배치 저장</td><td>아래 "배치" 버튼: 지금 구성을 이름 붙여 저장하고 나중에 한 번에 불러오기</td></tr>
+    <tr><td>케이블 찾기</td><td>케이블에 마우스를 올리면 그 선과 양 끝이 밝아짐</td></tr>
+    <tr><td>센서 · 무선</td><td>센서의 리드선을 보드 <b>40핀 헤더</b>에 꽂기. 버튼 모듈은 <b>더블클릭</b>으로 누름. Wi-Fi는 보드 카드의 "Wi-Fi 연결"</td></tr>
+    <tr><td>선 정리</td><td><kbd>G</kbd> 또는 아래 "선 정리" 버튼: 케이블이 덜 꺾이고 덜 겹치는 직각 경로로 놓이고, 보드·허브가 연결된 쪽을 향해 돌아감. 다시 누르면 원래대로</td></tr>
+    <tr><td>PC · 성능</td><td>"워크스테이션 PC 세트"를 놓고 모니터를 더블클릭: 터미널(SSH)·시리얼·성능 측정. 아래 "성능" 버튼으로도 측정 가능</td></tr>
+    <tr><td>보드 데스크톱</td><td>보드 카드의 "데스크톱 화면 켜기": 보드 모니터에 GUI가 뜨고, 바탕화면의 YOLO Detect로 웹캠 물체 인식</td></tr>
+    <tr><td>계정 메모</td><td>노란 메모지를 끌면 책상 위 원하는 곳으로 옮겨짐 (이 브라우저가 위치를 기억)</td></tr>
+    <tr><td>치우기</td><td>선택한 뒤 <kbd>Delete</kbd></td></tr>
+    <tr><td>설명 보기</td><td>부품이나 포트에 마우스를 올리기</td></tr>
+  </table>
+  <form method="dialog"><button>닫기</button></form>
+</dialog>
+
+<script type="module" src="/js/main.js"></script>
+</body>
+</html>

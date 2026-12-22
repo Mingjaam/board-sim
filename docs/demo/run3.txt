@@ -1,0 +1,46 @@
+# 시연 영상 3: 부품 추가, 연결, 부팅
+chatmin on
+shelf off
+tidy off
+gfx high
+snap
+cam 0.1 -1.2 1.1 1.6 -1.75 0.0 0.2
+wait 3
+rec open C:/Users/Owner/Documents/민재/10_프로젝트/board_sim/docs/demo/clips/s08.mp4
+rec on
+cap 부품 추가 | 선반에서 부품을 꺼내 책상에 놓습니다 | 보드 세트 = 보드 + OS가 든 microSD + 전원 어댑터
+cam 4 -1.85 1.2 0.95 -1.85 0.0 -0.15
+shelf on
+wait 1.2
+cursor on
+point 1.0 Jetson Nano 세트
+kit jetson -2.0 -0.05
+wait 3.5
+diff
+select $new_jetson_nano
+wait 0.8
+point 0.9 모니터-키보드-마우스
+kit desk -1.62 -0.1
+wait 3.5
+diff
+shelf off
+deselect
+cap 연결 | 케이블과 장치를 끌어서 포트에 꽂습니다 | USB 메모리를 보드의 USB 포트에 · 꽂는 순간 보드 OS가 장치를 인식합니다
+cam 3 -1.9 0.55 0.5 -1.95 0.0 -0.05
+add drv usb_drive -1.8 0.12
+wait 1.5
+slowplug $drv:self $new_jetson_nano usb4
+wait 2
+cursor off
+cap 부팅 | 전원이 들어오면 실제 Ubuntu 가 부팅됩니다 (8배속) | microSD · 전원 어댑터 · 켜진 멀티탭이 모두 연결되어야 켜집니다
+facescreen $new_monitor
+wait 1.5
+rec on 8
+waitstate $new_jetson_nano running 300
+wait 10
+rec on 1
+cap 부팅 | 일곱 번째 보드가 켜졌습니다 | 이 보드도 자기 OS와 호스트이름, IP 주소를 갖습니다
+wait 5
+rec close
+diff
+quit

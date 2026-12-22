@@ -1,0 +1,20 @@
+# 시연 영상 4b: 채팅으로 요청 (이 PC에서 start-chat-agent.bat 이 떠 있어야 함)
+chatmin on
+shelf off
+gfx high
+cam 0.1 0.5 1.2 1.1 0.3 0.0 0.0
+wait 3
+rec open C:/Users/Owner/Documents/민재/10_프로젝트/board_sim/docs/demo/clips/s10.mp4
+rec on
+cap 확장성 | 화면 안 채팅창에서 Claude 에게 말로 요청합니다 | 배치 · 연결 · 실험 실행 · 코드 수정까지 같은 창에서
+cam 4 -1.8 1.05 1.0 -1.8 0.0 -0.05
+chat 왼쪽 책상 뒤쪽(x -1.75, z 0.2)에 '시연용 보드'라고 쓴 이름표를 하나 놓아줘
+wait 2
+cap 확장성 | Claude 가 실험실을 직접 조작합니다 (6배속) | 명령줄 도구로 부품을 놓고, 연결하고, 보드에서 명령을 실행합니다
+rec on 6
+chatwait 300
+rec on 1
+wait 7
+rec close
+chatmin on
+quit

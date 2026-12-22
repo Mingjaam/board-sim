@@ -1,0 +1,20 @@
+{
+  "name": "board-sim",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "3D virtual lab for single-board computers (Jetson Nano, RDK X5) backed by real ARM64 Linux VMs",
+  "scripts": {
+    "start": "node server/index.js"
+  },
+  "dependencies": {
+    "@dimforge/rapier3d-compat": "^0.21.0",
+    "@novnc/novnc": "^1.7.0",
+    "@xterm/addon-fit": "^0.11.0",
+    "@xterm/xterm": "^6.0.0",
+    "jpeg-js": "^0.4.4",
+    "ssh2": "^2.0.0",
+    "three": "^0.187.0",
+    "ws": "^8.23.3"
+  }
+}

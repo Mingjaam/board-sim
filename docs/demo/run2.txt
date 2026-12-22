@@ -1,0 +1,45 @@
+# 시연 영상 2: 핀 라이브러리(다시), 로봇팔
+chatmin on
+shelf off
+tidy off
+gfx high
+cam 0.1 0.6 0.34 0.66 0.6 0.02 0.12
+wait 3
+rec open C:/Users/Owner/Documents/민재/10_프로젝트/board_sim/docs/demo/clips/s05.mp4
+rec on
+cap 핀 라이브러리 | 초음파 거리 → 서보 각도 + OLED 표시 | Jetson.GPIO 로 쓴 실물용 코드가 수정 없이 동작합니다
+cam 4 0.0 0.46 0.66 0.0 0.02 0.3
+prop sensorhcsr041 dist 12
+wait 3.5
+prop sensorhcsr041 dist 95
+wait 3.5
+prop sensorhcsr041 dist 40
+wait 3
+rec close
+prop sensorhcsr041 dist 72
+
+cam 0.1 -0.6 1.0 2.6 -1.6 0.1 1.2
+wait 1
+rec open C:/Users/Owner/Documents/민재/10_프로젝트/board_sim/docs/demo/clips/s07.mp4
+rec on 1
+cap 핵심 ② | 로봇팔은 CAN 통신으로만 움직입니다 | 보드가 제조사 SDK로 CAN 프레임을 보내 AgileX PiPER 를 제어합니다
+cam 5 -0.95 0.8 2.55 -1.9 0.08 1.4
+rec on 3
+cap 핵심 ② | 보드가 아는 것은 카메라 영상과 팔의 상태뿐입니다 (3배속) | 블록의 위치와 각도는 보드의 프로그램이 카메라 사진에서 직접 찾습니다
+camgo 40 -1.15 0.62 2.1 -1.75 0.1 1.4
+wait 48
+cap 핵심 ③ | 로봇의 동작은 학습한 것입니다 (3배속) | 카메라 보정 → 시연 40회 수집 → 보드 안에서 신경망 학습 → 사진만 보고 잡을 위치 · 각도 결정
+camgo 40 -1.4 1.0 2.25 -1.75 0.05 1.4
+wait 50
+cap 두 팔 협업 | 두 번째 팔이 블록을 다시 꺼내 임의 위치에 놓습니다 (3배속) | 사람 손 없이 계속 반복 · 성공률 99%
+camgo 30 -0.95 0.8 2.55 -1.9 0.08 1.4
+wait 42
+rec on 1
+cap 로봇 보드의 화면 | 카메라 입력 · 상태 · 그래프 | 표시된 곳이 신경망이 고른 잡을 위치입니다
+facescreen monitor4
+wait 7
+cap 로봇 보드의 화면 | 실행 중인 소스코드 줄 · 실험 기록 · 제어 터미널
+facescreen monitor5
+wait 6
+rec close
+quit

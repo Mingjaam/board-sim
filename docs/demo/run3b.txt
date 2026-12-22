@@ -1,0 +1,13 @@
+# 시연 영상 3b: 새 보드에서 명령 실행 (명령은 밖에서 tools/lab.mjs exec 로 보냄)
+chatmin on
+shelf off
+tidy off
+gfx high
+facescreen monitor6
+wait 3
+rec open C:/Users/Owner/Documents/민재/10_프로젝트/board_sim/docs/demo/clips/s08b.mp4
+rec on
+cap 새 보드 | 방금 켠 보드에서 리눅스 명령을 실행합니다 | ARM64 CPU 와, 방금 꽂은 USB 메모리(sda)가 보입니다
+wait 17
+rec close
+quit

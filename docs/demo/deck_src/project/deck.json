@@ -1,0 +1,62 @@
+{
+ "v": 5,
+ "createdOnFiles": {
+  "v": 1,
+  "at": "2026-12-21T10:54:14Z"
+ },
+ "lists": "css",
+ "format": {
+  "v": 1,
+  "shared": [
+   "project/deck.css"
+  ]
+ },
+ "title": "보드 실험실 발표자료",
+ "order": [
+  "cover",
+  "why",
+  "what",
+  "arch",
+  "os",
+  "benches",
+  "network",
+  "can",
+  "learn",
+  "screens",
+  "twoviews",
+  "extend",
+  "results",
+  "limits",
+  "demo"
+ ],
+ "cover": "cover",
+ "sections": {
+  "s1": {
+   "description": "왜 만들었고 무엇인지 소개한다.",
+   "start": "cover"
+  },
+  "s2": {
+   "description": "구조와, 보드마다 실제 OS가 도는 지금의 구성을 보인다.",
+   "start": "arch"
+  },
+  "s3": {
+   "description": "로봇팔을 CAN으로 제어하고 학습시킨 방법을 설명한다.",
+   "start": "can"
+  },
+  "s4": {
+   "description": "두 가지 화면과 말로 추가하는 확장성을 보인다.",
+   "start": "twoviews"
+  },
+  "s5": {
+   "description": "검증 결과와 한계를 밝히고 시연으로 넘어간다.",
+   "start": "results"
+  }
+ },
+ "faces": {
+  "noto-sans-kr": {
+   "family": "Noto Sans KR",
+   "href": "https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;700;900&display=swap"
+  }
+ },
+ "designSystems": []
+}

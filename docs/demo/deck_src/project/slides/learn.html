@@ -1,0 +1,12 @@
+<section id="learn" class="dark" data-transition="fade">
+<p class="eyebrow">핵심 ③</p>
+<h2>로봇의 동작은 학습한 것입니다</h2>
+<div class="steps">
+<div class="step"><p class="num">1</p><h3>카메라 보정</h3><p class="body">팔이 초록 점을 여러 위치로 옮기고, 카메라가 그 점을 찾아 투영 행렬을 계산</p></div>
+<div class="step"><p class="num">2</p><h3>시연 수집</h3><p class="body">성공한 40회의 사진과 실제로 잡은 위치·각도, 놓은 위치를 저장</p></div>
+<div class="step"><p class="num">3</p><h3>학습</h3><p class="body">보드 안에서 작은 신경망을 약 6분간 학습</p></div>
+<div class="step"><p class="num">4</p><h3>실행</h3><p class="body">신경망이 사진만 보고 잡을 위치·각도와 놓을 위치를 결정</p></div>
+</div>
+<p class="foot">두 번째 팔이 블록을 다시 꺼내 임의 위치에 놓습니다. 사람 손 없이 계속 반복합니다.</p>
+<aside>모방학습이다. 전 과정이 보드 안에서 돈다. 3회 연속 실패하면 스스로 다시 보정하고, 6회 연속이면 시연을 새로 모아 다시 학습한다.</aside>
+</section>
