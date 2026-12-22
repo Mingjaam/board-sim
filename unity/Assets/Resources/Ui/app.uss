@@ -177,7 +177,10 @@ Label { margin: 0; padding: 0; white-space: normal; }
 .msg.err { color: #f87171; }
 .msg.note { background-color: #2b2a17; font-size: 12px; }
 .chat-form { flex-direction: row; padding: 8px 10px 10px; border-top-width: 1px; border-top-color: #303844; align-items: flex-end; }
-.chat-bubble { position: absolute; right: 14px; bottom: 60px; padding: 8px 14px; border-radius: 18px; background-color: #17608a; color: #fff; }
+.chat-bubble { position: absolute; right: 6px; bottom: 50px; padding: 0; margin: 0; border-width: 0; background-color: rgba(0,0,0,0); flex-direction: row; align-items: center; }
+.chat-bubble:hover { background-color: rgba(0,0,0,0); }
+.chat-say { padding: 8px 12px; border-radius: 12px; background-color: rgba(26,30,37,0.95); color: #fff; font-size: 13px; margin-right: -2px; }
+.chat-new { position: absolute; right: 6px; top: 6px; min-width: 20px; height: 20px; padding: 0 5px; border-radius: 10px; background-color: #fff; color: #b3431f; font-size: 12px; -unity-font-style: bold; -unity-text-align: middle-center; }
 .dotx { width: 8px; height: 8px; border-radius: 4px; background-color: #4ade80; margin-right: 6px; }
 .busy .dotx { background-color: #fbbf24; }
 .unity-toggle__checkmark { background-color: #0e1014; border-width: 1px; border-color: #3a4352; border-radius: 3px; -unity-background-image-tint-color: #4cc2ff; }

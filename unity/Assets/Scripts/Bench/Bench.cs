@@ -73,6 +73,10 @@ namespace BoardLab {
     public readonly Dictionary<string, Curve3> wifiCurves = new Dictionary<string, Curve3>();
     public readonly List<Action<double>> frameHooks = new List<Action<double>>();
     public bool dirty, ready, tidy;
+    Assembly asm; Assembly Asm => asm = asm ?? new Assembly(this);
+    int news; readonly Dictionary<string, (int n, JObject st)> newsOf = new Dictionary<string, (int, JObject)>();
+    /// A report from the server about one board.
+    public void StatusNews(string id, JObject st) { newsOf[id] = (++news, st); SetStatus(id, st); }
     public JObject plugInfo;
     public ModelInstance memo, room;
     public Camera Cam => stage.cam;
@@ -108,7 +112,9 @@ namespace BoardLab {
       rig.Update();
       // Things that move by themselves (blocks an arm pushes) re-route the cables a few times a second, not on every report.
       if (layoutWant && t - layoutAt > 300) { layoutWant = false; dirty = true; }
+      if (Asm.Before()) dirty = true;
       Layout();
+      if (Asm.After()) dirty = true;
       AnimatePulses();
       foreach (var fn in frameHooks.ToArray()) { try { fn(t); } catch (Exception e) { Debug.LogException(e); } }
       PlaceRing();
@@ -123,6 +129,13 @@ namespace BoardLab {
     /// Put a model where its object says. A block that has tipped over carries its full orientation (`quat`).
     public static void PlaceObject(Transform group, JObject o) {
       var p = o["pos"] as JArray; float x = p[0].F(), y = p.Count > 1 ? p[1].F() : 0, z = p.Count > 2 ? p[2].F() : 0;
+      if (o["type"].S() == "paper") {
+        // In the printer's tray it lies on the tray's slope; stuck to something upright it carries its full orientation.
+        group.localPosition = new Vector3(x, y, z);
+        group.localRotation = o["quat"] is JArray pq && pq.Count == 4 ? new Quaternion(pq[0].F(), pq[1].F(), pq[2].F(), pq[3].F())
+          : (o["props"]?["at"]).Has() ? Lab.RotY(o["rotY"].F()) * Quaternion.AngleAxis(-0.0964f * Mathf.Rad2Deg, Vector3.right) : Lab.RotY(o["rotY"].F());
+        return;
+      }
       if (o["quat"] is JArray qa && qa.Count == 4) {
         float h = (o["props"]?["size"]).F(0.03f) / 2;
         var q = new Quaternion(qa[0].F(), qa[1].F(), qa[2].F(), qa[3].F());
@@ -134,23 +147,24 @@ namespace BoardLab {
     /// Server state -> scene. Calls are serialised because building is spread over frames.
     public Task ApplyState(JObject state) {
       var prev = applying;
-      return applying = Chain(prev, state);
+      return applying = Chain(prev, state, news);      // reports that come while this state is still being built are newer than it
     }
-    async Task Chain(Task prev, JObject state) {
+    async Task Chain(Task prev, JObject state, int since) {
       try { await prev; } catch { }
-      try { await Apply(state); } catch (Exception e) { Debug.LogException(e); }
+      try { await Apply(state, since); } catch (Exception e) { Debug.LogException(e); }
     }
 
-    async Task Apply(JObject state) {
+    async Task Apply(JObject state, int since) {
       var objects = state["objects"] as JObject ?? new JObject();
       int fresh = objects.Properties().Count(p => !entities.ContainsKey(p.Name)), built = 0;
-      double breath = Lab.Now;
+      double breath = Lab.Now; bool stepwise = Asm.Wants(fresh);
       order.Clear();
       foreach (var p in objects.Properties()) {
         var o = (JObject)p.Value; string id = p.Name;
         order.Add(id);
         if (!entities.ContainsKey(id)) {
           Create(o);
+          if (stepwise) Asm.Hide(entities[id]);
           api.OnProgress(++built, fresh);
           // Building is heavy work: let the picture draw and the pointer answer between objects.
           if (Lab.Now - breath > 24) { await Task.Yield(); breath = Lab.Now; }
@@ -159,13 +173,16 @@ namespace BoardLab {
         e.obj = o;
         if (e.group && drag?.entity != e && drag?.rotate != e) PlaceObject(e.group, o);
         if (e.type == "placard" && e.model != null) Placard.Paint(e);
+        if (e.type == "custom") Custom.Paint(e);
         if (e.Role == "power-strip") SetLed(e, IsOff(o) ? 0 : 1.6f);
       }
       foreach (var e in entities.Values.ToArray()) if (objects[e.id] == null) Dispose(e);
       var c = new Dictionary<string, Conn>();
       if (state["conns"] is JObject cj) foreach (var p in cj.Properties()) c[p.Name] = new Conn { obj = p.Value["obj"].S(), port = p.Value["port"].S() };
+      var moved = Asm.Changed(conns, c);
       conns = c;
-      if (state["status"] is JObject sj) foreach (var p in sj.Properties()) SetStatus(p.Name, (JObject)p.Value);
+      Asm.Plan(moved);
+      if (state["status"] is JObject sj) foreach (var p in sj.Properties()) SetStatus(p.Name, newsOf.TryGetValue(p.Name, out var nw) && nw.n > since ? nw.st : (JObject)p.Value);
       dirty = true;
       if (!ready) {
         ready = true;
@@ -238,6 +255,8 @@ namespace BoardLab {
         e.size = Vector3.one * props["size"].F(0.03f);
       }
       if (e.type == "placard") Placard.Paint(e);
+      if (e.type == "paper") Paper.Paint(e);
+      if (e.type == "custom") Custom.Paint(e);
     }
 
     void AddPlug(Entity e, string cable, string type, ModelInstance model, JObject spec) {
@@ -439,19 +458,25 @@ namespace BoardLab {
       mesh.localRotation = Lab.Basis(x, y, z); mesh.localPosition = pos;
     }
 
+    /// Put a plug (or an adapter's body) where it is when it is in nothing.
+    public void LoosePose(Plug p) {
+      if (p.body) { var e = p.owner; e.group.localPosition = new Vector3(e.Pos.x, 0, e.Pos.z); e.group.localRotation = Lab.RotY(e.RotY); return; }
+      var r = RestOf(p);
+      p.mesh.localPosition = new Vector3(r.x, p.lift, r.y);
+      p.mesh.localRotation = Lab.RotY(r.z);
+    }
+
     void PlacePlug(Plug p) {
       if (p.body) {
         var e = p.owner;
         if (drag?.entity == e) return;
-        if (HostOf(p.key, out var h, out var port)) SeatBody(e, PortPose(h, port));
-        else { e.group.localPosition = new Vector3(e.Pos.x, 0, e.Pos.z); e.group.localRotation = Lab.RotY(e.RotY); }
+        if (HostOf(p.key, out var h, out var port)) SeatBody(e, PortPose(h, port)); else LoosePose(p);
+        Asm.Tween(p);
         return;
       }
       if (drag?.plug == p) return;            // being carried: the drag handler places it
-      if (HostOf(p.key, out var host, out var hp)) { var pose = PortPose(host, hp, p.key); PoseAt(p.mesh, pose.pos, pose.dir, pose.up); return; }
-      var r = RestOf(p);
-      p.mesh.localPosition = new Vector3(r.x, p.lift, r.y);
-      p.mesh.localRotation = Lab.RotY(r.z);
+      if (HostOf(p.key, out var host, out var hp)) { var pose = PortPose(host, hp, p.key); PoseAt(p.mesh, pose.pos, pose.dir, pose.up); } else LoosePose(p);
+      Asm.Tween(p);
     }
 
     public void Layout() {

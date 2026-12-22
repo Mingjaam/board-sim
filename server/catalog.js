@@ -140,6 +140,12 @@ export const PERIPHERALS = {
   'power_strip6':   { title: '멀티탭 6구', role: 'power-strip', model: 'power_strip', opts: { outlets: 6 }, ports: ['o1', 'o2', 'o3', 'o4', 'o5', 'o6'] },
   // A desktop PC used as the developer's workstation: reaches boards over the bench network (SSH) and over a USB serial cable.
   'pc_tower':       { title: '워크스테이션 PC', role: 'pc', model: 'pc_tower', plugs: ['ac'], ports: ['usb1', 'usb2', 'usb3', 'usb4', 'hdmi', 'eth'] },
+  // Prints build guides for the experiments on the bench (server/print.js). Needs mains and a USB cable to a PC that is on.
+  'printer':        { title: '레이저 프린터 (A4)', role: 'printer', model: 'printer', plugs: ['usb', 'ac'] },
+  // What comes out of it. `doc` in its props names the pages in vms/docs. Lies or hangs anywhere.
+  'paper':          { title: '인쇄된 가이드', role: 'paper', model: 'paper' },
+  // Anything the catalog does not have, described as simple shapes in its props (server/custom.js).
+  'custom':         { title: '직접 만든 물건', role: 'prop', kind: 'custom', model: 'custom' },
   'power_barrel':   { title: '전원 어댑터 5V 4A (배럴잭)', role: 'power', model: 'power_adapter', opts: { plug: 'dc-barrel' }, plugs: ['dc', 'ac'] },
   'power_usbc':     { title: '전원 어댑터 5V 5A (USB-C)', role: 'power', model: 'power_adapter', opts: { plug: 'usb-c' }, plugs: ['dc', 'ac'] },
   'monitor':        { title: '24인치 모니터', role: 'display', model: 'monitor', plugs: ['hdmi'] },
@@ -190,5 +196,5 @@ export const SIZES = {
   'jetson-nano': [0.1, 0.03, 0.08], 'rdk-x5': [0.057, 0.021, 0.09], monitor: [0.54, 0.42, 0.18], monitor_small: [0.17, 0.12, 0.06],
   keyboard: [0.44, 0.03, 0.14], mouse: [0.06, 0.035, 0.11], power_strip: [0.29, 0.04, 0.06], power_strip6: [0.4, 0.04, 0.06],
   pc_tower: [0.2, 0.42, 0.42], router: [0.2, 0.04, 0.13], ethernet_switch: [0.16, 0.03, 0.1], usb_hub: [0.1, 0.02, 0.04], usb_display: [0.07, 0.015, 0.03],
-  power_barrel: [0.06, 0.035, 0.1], power_usbc: [0.06, 0.035, 0.1], usb_camera: [0.08, 0.06, 0.05], placard: [0.12, 0.05, 0.03], wall_jack: [0.09, 0.09, 0.03],
+  printer: [0.4, 0.26, 0.41], paper: [0.21, 0.002, 0.297], power_barrel: [0.06, 0.035, 0.1], power_usbc: [0.06, 0.035, 0.1], usb_camera: [0.08, 0.06, 0.05], placard: [0.12, 0.05, 0.03], wall_jack: [0.09, 0.09, 0.03],
 };

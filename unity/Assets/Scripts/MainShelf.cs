@@ -137,6 +137,11 @@ namespace BoardLab {
     async void AddKit(string kit, float x, float z) {
       try {
         reserved.Clear();
+        if (kit.StartsWith("set:") || kit == "printer") {
+          var r = await net.Send("kit", Lab.Obj("kit", kit.Replace("set:", ""), "near", new JArray(x, z)));
+          ui.Toast(kit == "printer" ? "프린터를 PC 옆에 놓고 연결했습니다. 더블클릭하면 가이드를 인쇄합니다" : $"\"{r["title"].S()}\" 세트를 놓았습니다. 보드가 켜지면 실험이 저절로 시작됩니다");
+          return;
+        }
         if (kit == "jetson" || kit == "rdk") {
           string type = kit == "jetson" ? "jetson-nano" : "rdk-x5";
           var board = await AddAt(type, x, z);

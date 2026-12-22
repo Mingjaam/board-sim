@@ -12,26 +12,36 @@ function format(text) {
     .replace(/\n/g, '<br>');
 }
 
+// The assistant's mark: a burst of rounded rays, every other one shorter.
+const MARK = `<svg class="mark" viewBox="-50 -50 100 100" aria-hidden="true"><g stroke-linecap="round">${Array.from({ length: 12 }, (_, i) => { const a = i * Math.PI / 6 - Math.PI / 2, r = i % 2 ? 27 : 38; return `<line x1="${(Math.cos(a) * 9).toFixed(1)}" y1="${(Math.sin(a) * 9).toFixed(1)}" x2="${(Math.cos(a) * r).toFixed(1)}" y2="${(Math.sin(a) * r).toFixed(1)}" stroke-width="${i % 2 ? 6.5 : 8}"/>`; }).join('')}</g></svg>`;
+// Shown next to the closed button while it works: what kind of thing it is doing.
+const doing = t => /lab\.mjs (kit|add|make|connect|move)/.test(t) ? '실험을 차리는 중' : /lab\.mjs print/.test(t) ? '가이드를 인쇄하는 중' : /lab\.mjs/.test(t) ? '보드를 살펴보는 중' : /^(Edit|Write)/.test(t) ? '코드를 고치는 중' : '생각하는 중';
+
 export function initChat(makeDraggable) {
   const box = document.createElement('section');
   box.id = 'chat'; box.className = 'float';
   box.innerHTML = `
-    <header><span class="dot"></span><b>Claude</b><span class="grow"></span>
+    <header><span class="ava">${MARK}</span><b>Claude</b><small class="now"></small><span class="grow"></span>
       <button type="button" data-a="reset" title="대화를 지우고 새로 시작">새 대화</button>
       <button type="button" data-a="min" title="접기">—</button></header>
-    <div class="log"><p class="muted">배치나 실험을 말로 시키면 대신 해 줍니다. 예) "RDK X5 두 대를 허브로 연결하고 서로 ping 해 봐", "모니터를 오른쪽으로 옮겨 줘". 앱 코드 수정도 가능합니다.</p></div>
+    <div class="log"><p class="muted">말로 시키면 대신 해 줍니다. 예) "초음파 센서로 서보모터 제어 실험 차려 줘", "그 실험 준비물 가이드 뽑아 줘", "책상에 화분 하나 놔 줘", "RDK X5 두 대를 허브로 연결하고 ping 해 봐". 앱 코드 수정도 가능합니다.</p></div>
     <form><textarea rows="2" placeholder="무엇을 할까요? (Enter 전송, Shift+Enter 줄바꿈)"></textarea>
       <button type="submit" class="primary">보내기</button></form>`;
   document.body.appendChild(box);
   const bubble = document.createElement('button');
-  bubble.id = 'chat-bubble'; bubble.type = 'button'; bubble.textContent = 'Claude'; bubble.hidden = true;
+  bubble.id = 'chat-bubble'; bubble.type = 'button'; bubble.hidden = true; bubble.setAttribute('aria-label', 'Claude와 채팅 열기');
+  bubble.innerHTML = `<span class="say">Claude에게 시키기</span><span class="face"><i class="spin"></i>${MARK}</span><span class="new" hidden></span>`;
   document.body.appendChild(bubble);
 
   const log = box.querySelector('.log'), ta = box.querySelector('textarea'), submit = box.querySelector('[type=submit]');
   makeDraggable(box, box.querySelector('header'), 'chat');
   let ws, busy = false, tools = null;
 
-  const setMin = min => { box.hidden = min; bubble.hidden = !min; localStorage.setItem('lab.chat.min', min ? '1' : ''); };
+  const say = bubble.querySelector('.say'), badge = bubble.querySelector('.new'), now = box.querySelector('.now');
+  let unread = 0;
+  const setUnread = n => { unread = n; badge.hidden = !n; badge.textContent = n > 9 ? '9+' : n; };
+  const setNow = t => { say.textContent = t || 'Claude에게 시키기'; now.textContent = t || ''; };
+  const setMin = min => { if (!min) setUnread(0); box.hidden = min; bubble.hidden = !min; localStorage.setItem('lab.chat.min', min ? '1' : ''); };
   setMin(localStorage.getItem('lab.chat.min') === '1');
   bubble.onclick = () => { setMin(false); ta.focus(); };
   box.querySelector('[data-a=min]').onclick = () => setMin(true);
@@ -45,7 +55,7 @@ export function initChat(makeDraggable) {
   }
 
   function setBusy(b) {
-    busy = b; tools = null;
+    busy = b; tools = null; setNow(b ? '생각하는 중' : '');
     box.classList.toggle('busy', b); bubble.classList.toggle('busy', b);
     submit.textContent = b ? '중지' : '보내기';
     submit.classList.toggle('primary', !b);
@@ -53,8 +63,9 @@ export function initChat(makeDraggable) {
 
   function onMessage(m) {
     if (m.t === 'user') add('user', esc(m.text).replace(/\n/g, '<br>'));
-    if (m.t === 'text') { tools = null; add('bot', format(m.text)); }
+    if (m.t === 'text') { if (box.hidden && busy) setUnread(unread + 1); tools = null; add('bot', format(m.text)); }
     if (m.t === 'tool') {
+      if (busy) setNow(doing(m.text));
       // Consecutive actions collapse into one quiet block.
       if (!tools) tools = add('tools', '');
       const line = document.createElement('div'); line.textContent = m.text; tools.appendChild(line);

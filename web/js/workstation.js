@@ -10,7 +10,7 @@ import { FitAddon } from '/node_modules/@xterm/addon-fit/lib/addon-fit.mjs';
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const fmt = (n, d = 0) => (n == null ? '–' : Number(n).toLocaleString('ko-KR', { maximumFractionDigits: d }));
 
-export function initWorkstation({ bench, net, toast, makeDraggable, liveInfo }) {
+export function initWorkstation({ bench, net, toast, makeDraggable, liveInfo, print }) {
   let pcs = {};                      // pc id -> { on, boards: [{ board, iface }], serial: [...] }
   const wins = new Map();            // pc id -> window element
   const boardName = id => { const e = bench.entities.get(id); return `${e?.board?.short || id} (${liveInfo[id]?.hostname || id})`; };
@@ -31,7 +31,7 @@ export function initWorkstation({ bench, net, toast, makeDraggable, liveInfo }) 
     g.fillStyle = '#0d1117e6'; g.fillRect(0, 680, 1280, 40);
     g.fillStyle = '#4cc2ff'; g.fillRect(14, 690, 20, 20);
     g.fillStyle = '#e4e9f0'; g.font = '16px "Malgun Gothic", sans-serif';
-    ['터미널', '시리얼', '성능 측정', '네트워크'].forEach((t, i) => { g.fillStyle = '#ffffff22'; g.fillRect(30, 30 + i * 96, 56, 56); g.fillStyle = '#e4e9f0'; g.fillText(t, 24, 108 + i * 96); });
+    ['터미널', '시리얼', '성능 측정', '네트워크', '가이드 인쇄'].forEach((t, i) => { g.fillStyle = '#ffffff22'; g.fillRect(30, 30 + i * 96, 56, 56); g.fillStyle = '#e4e9f0'; g.fillText(t, 24, 108 + i * 96); });
     g.textAlign = 'right'; g.fillText('Workstation', 1262, 706);
     deskTex = new THREE.CanvasTexture(c); deskTex.colorSpace = THREE.SRGBColorSpace;
     return deskTex;
@@ -74,6 +74,7 @@ export function initWorkstation({ bench, net, toast, makeDraggable, liveInfo }) 
           <button type="button" data-app="serial"><i>⇄</i>시리얼 모니터</button>
           <button type="button" data-app="bench"><i>◔</i>성능 측정</button>
           <button type="button" data-app="net"><i>⌘</i>네트워크</button>
+          <button type="button" data-app="guide"><i>⎙</i>실험 가이드 인쇄</button>
         </div>
         <div class="pc-apps"></div>
         <div class="pc-task"><span class="pc-start"></span><span class="pc-tasks"></span><span class="grow"></span><span class="pc-clock"></span></div>
@@ -156,6 +157,7 @@ export function initWorkstation({ bench, net, toast, makeDraggable, liveInfo }) 
         w.body.querySelectorAll('[data-s]').forEach(b => { b.onclick = () => { w.setTitle(`시리얼 ${b.dataset.s}`); terminal(w, `serial=${encodeURIComponent(b.dataset.s)}`, '\x1b[90m(시리얼 포트를 열었습니다)\x1b[0m\r\n'); }; });
       },
       bench() { const w = appWindow('성능 측정', 660, 420); w.onClose(mountBench(w.body)); },
+      guide() { const w = appWindow('실험 가이드 인쇄', 460, 420); print.mount(w.body); },
       net() {
         const w = appWindow('네트워크', 440, 300);
         const draw = () => {

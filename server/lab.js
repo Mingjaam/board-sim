@@ -14,6 +14,7 @@ import { IMAGES, VMS, ROOT, PORT_BASE, PYTHON, QEMU, QEMU_ENV, QEMU_DATA } from 
 import { BoardVM, createOverlay, slotPorts, macFor } from './vm.js';
 import { NetSim } from './netsim.js';
 import { UsbipServer, UvcCamera } from './usbip.js';
+import { cleanCustom } from './custom.js';
 
 const STATE_FILE = path.join(VMS, 'lab.json');
 const LAYOUTS = path.join(VMS, 'layouts');
@@ -107,6 +108,7 @@ export class Lab extends EventEmitter {
     if (!BOARDS[type] && !PERIPHERALS[type]) throw new Error(`알 수 없는 종류: ${type}`);
     this._mark();
     const id = this._newId(type);
+    if (type === 'custom') props = { ...props, ...cleanCustom(props) };
     const o = { id, type, pos, rotY: rotY || 0, props: { ...props } };
     if (roleOf(o) === 'router') this._routerDefaults(o);
     if (PERIPHERALS[type]?.role === 'power-strip') o.props.on ??= true;
@@ -125,15 +127,21 @@ export class Lab extends EventEmitter {
     return o;
   }
 
-  moveObject(id, pos, rotY) {
+  /** `quat`: full orientation, for paper leaning on or stuck to something. */
+  moveObject(id, pos, rotY, quat) {
     const o = this.objects[id];
     if (!o) return;
     this._mark(`move:${id}`);
     if (pos) o.pos = pos;
     if (rotY !== undefined) o.rotY = rotY;
     if (o.type === 'piper_arm') Object.assign(o, this._clampSpot(o.pos));
+    if (roleOf(o) === 'paper') {
+      delete o.props.at; delete o.props.slot; delete o.quat;          // taken out of the printer
+      if (Array.isArray(quat) && quat.length === 4 && quat.every(Number.isFinite)) o.quat = quat;
+    }
     this._save();
-    this.emit('moved', { id, pos: o.pos, rotY: o.rotY });
+    this.emit('moved', { id, pos: o.pos, rotY: o.rotY, ...(o.quat && roleOf(o) === 'paper' ? { quat: o.quat } : {}) });
+    if (roleOf(o) === 'printer') this.onPrinterMoved?.(o);
   }
 
   /** Move several objects as one undo step: [{ id, pos, rotY }]. */
@@ -146,6 +154,7 @@ export class Lab extends EventEmitter {
       if (m.rotY !== undefined) o.rotY = m.rotY;
       if (o.type === 'piper_arm') Object.assign(o, this._clampSpot(o.pos));
       this.emit('moved', { id: o.id, pos: o.pos, rotY: o.rotY });
+      if (roleOf(o) === 'printer') this.onPrinterMoved?.(o);
     }
     this._save();
     return true;
@@ -155,7 +164,8 @@ export class Lab extends EventEmitter {
     const o = this.objects[id];
     if (!o) return;
     this._mark(`prop:${id}:${key}`);
-    o.props[key] = value;
+    if (o.type === 'custom' && ['name', 'desc', 'parts'].includes(key)) Object.assign(o.props, cleanCustom({ ...o.props, [key]: value }));
+    else o.props[key] = value;
     if (key === 'exp' && value && BOARDS[o.type] && o.props.gui === undefined) o.props.gui = true;     // experiments show themselves on the desktop
     this._changed();
   }
@@ -169,6 +179,8 @@ export class Lab extends EventEmitter {
     }
     delete this.objects[id];
     delete this.status[id];
+    // Sheets left in the tray of a printer that is taken away end up on the desk.
+    if (roleOf(o) === 'printer') for (const p of Object.values(this.objects)) if (p.props.at === id) { p.pos = [p.pos[0], 0, p.pos[2]]; delete p.props.at; delete p.props.slot; }
     this.net.removeDevice(id);
     if (BOARDS[o.type]) {
       this.vms.get(id)?.kill();
@@ -215,7 +227,18 @@ export class Lab extends EventEmitter {
     this._changed();
   }
 
+  /** Run several edits as one: one undo step, one update to the pages, one round of starting boards. */
+  batch(fn) {
+    this._mark();
+    const mark = this._mark, before = JSON.stringify({ objects: this.objects, conns: this.conns });
+    this._mark = () => {}; this._held = true;
+    try { return fn(); }
+    catch (e) { this.history.pop(); const s = JSON.parse(before); for (const id of Object.keys(this.objects)) if (!s.objects[id]) { delete this.objects[id]; delete this.status[id]; this.net.removeDevice(id); } this.conns = s.conns; throw e; }
+    finally { this._mark = mark; this._held = false; this._changed(); }
+  }
+
   _changed() {
+    if (this._held) return;
     this._save();
     this._syncCables();
     this.emit('state');
@@ -770,7 +793,8 @@ export class Lab extends EventEmitter {
     if (o.type === 'piper_arm') return { kind: 'static', size: [0.11, 0.07, 0.11], soft: true };       // its base; the arm itself is handled by its own model
     if (o.type === 'cam_stand') return { kind: 'static', size: [0.05, 0.64, 0.05] };                   // the pole
     const role = roleOf(o);
-    if (!BOARDS[o.type] && (!role || ['bootdisk', 'usb-storage', 'usb-wifi', 'usb-bt', 'eth-cable', 'serial-cable', 'isp'].includes(role))) return null;
+    if (o.type === 'custom') return o.props.box ? { kind: 'static', size: o.props.box } : null;
+    if (!BOARDS[o.type] && (!role || ['paper', 'bootdisk', 'usb-storage', 'usb-wifi', 'usb-bt', 'eth-cable', 'serial-cable', 'isp'].includes(role))) return null;
     const size = this.sizes[o.type] || SIZES[o.type];
     return size ? { kind: 'static', size } : null;
   }
@@ -779,7 +803,7 @@ export class Lab extends EventEmitter {
   setSizes(sizes) {
     let changed = false;
     for (const [type, s] of Object.entries(sizes || {})) {
-      if (!(BOARDS[type] || PERIPHERALS[type]) || !Array.isArray(s) || s.length !== 3 || !s.every(v => v > 0 && v < 3)) continue;
+      if (!(BOARDS[type] || PERIPHERALS[type]) || type === 'custom' || type === 'paper' || !Array.isArray(s) || s.length !== 3 || !s.every(v => v > 0 && v < 3)) continue;
       const r = s.map(v => +(+v).toFixed(4));
       if (JSON.stringify(this.sizes[type]) !== JSON.stringify(r)) { this.sizes[type] = r; changed = true; }
     }

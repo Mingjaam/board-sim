@@ -12,10 +12,12 @@ export const CATEGORIES = [
     { kit: 'desk', type: 'monitor', title: '모니터·키보드·마우스', sub: '선택한 보드/PC에 연결' },
     { kit: 'pc', type: 'pc_tower', title: '워크스테이션 PC 세트', sub: 'PC + 모니터 + 키보드 + 마우스' },
   ] },
+  { id: 'exp', label: '실험 세트', items: [] },          // filled from the server's list (server/kits.js)
   { id: 'board', label: '보드·PC', items: [
     { type: 'jetson-nano', title: 'Jetson Nano' },
     { type: 'rdk-x5', title: 'RDK X5' },
     { type: 'pc_tower', title: '워크스테이션 PC', sub: 'SSH · 시리얼 · 성능 측정' },
+    { kit: 'printer', type: 'printer', title: '프린터', sub: '실험 가이드 인쇄 · PC에 연결됨' },
   ] },
   { id: 'power', label: '전원·저장', items: [
     { type: 'power_strip', title: '멀티탭', sub: '4구' },
@@ -69,6 +71,9 @@ export const CATEGORIES = [
   ] },
 ];
 
+// What each experiment set shows as its picture.
+const SET_FACE = { button: 'sensor_button', climate: 'sensor_bme280', distance: 'sensor_hcsr04', vision: 'usb_camera', network: 'ethernet_switch', iot: 'router' };
+
 export class PartsShelf {
   /**
    * @param {HTMLElement} el      the panel
@@ -77,6 +82,8 @@ export class PartsShelf {
    */
   constructor(el, catalog, onPick) {
     this.el = el; this.catalog = catalog; this.onPick = onPick;
+    const sets = CATEGORIES.find(c => c.id === 'exp');
+    if (!sets.items.length) sets.items.push(...(catalog.kits || []).map(k => ({ kit: `set:${k.id}`, type: SET_FACE[k.id] || k.boards[0], title: k.title, sub: k.sub })));
     this.list = el.querySelector('.parts-list');
     this.search = el.querySelector('input');
     this.ghost = Object.assign(document.createElement('div'), { id: 'part-ghost', hidden: true });

@@ -5,6 +5,10 @@
 //   node tools/lab.mjs state                       everything on the bench, as JSON
 //   node tools/lab.mjs types                       object types that can be added
 //   node tools/lab.mjs add <type> [x z] [rotDeg] [--image jetson-nano|rdk-x5]
+//   node tools/lab.mjs kit list | <set> [x z]        experiment sets: a whole experiment, wired up and running
+//   node tools/lab.mjs make <spec.json | '{...}'> [x z] [rotDeg]   a thing the catalog does not have, from simple shapes
+//   node tools/lab.mjs guides                        experiments a guide can be printed for, and the printers
+//   node tools/lab.mjs print <board> [extra.json | '{...}']        print the build guide for that board's experiment
 //   node tools/lab.mjs move <id> <x> <z> [rotDeg]
 //   node tools/lab.mjs remove <id>
 //   node tools/lab.mjs connect <object>:<plug> <object>:<port>
@@ -49,6 +53,7 @@ async function call(path, body) {
 }
 function fail(msg) { console.error('오류: ' + msg); process.exit(1); }
 const op = (name, args) => call('/api/op', { op: name, ...args });
+const spec = s => { try { return JSON.parse((s || '').trim().startsWith('{') ? s : fs.readFileSync(s, 'utf8')); } catch (e) { return fail(`설명을 읽지 못했습니다: ${e.message}`); } };
 const deg = d => (Number(d) || 0) * Math.PI / 180;
 const split = (s, what) => { const i = (s || '').indexOf(':'); if (i < 1) fail(`${what}은(는) "<물체id>:<이름>" 형식이어야 합니다 (받은 값: ${s})`); return [s.slice(0, i), s.slice(i + 1)]; };
 
@@ -71,6 +76,17 @@ switch (cmd) {
     console.log(r.result.id);
     break;
   }
+  case 'kit': {
+    if (!a[0] || a[0] === 'list') { for (const k of (await op('kits', {})).result) console.log(`${k.id.padEnd(10)} ${k.title} — ${k.sub}`); break; }
+    const r = (await op('kit', { kit: a[0], ...(a[2] !== undefined ? { at: [Number(a[1]), Number(a[2])] } : {}) })).result;
+    console.log(JSON.stringify(r)); break;
+  }
+  case 'make': {
+    const m = spec(a[0]), r = (await op('add', { type: 'custom', pos: [Number(a[1]) || 0, 0, Number(a[2]) || 0], rotY: deg(a[3]), props: m })).result;
+    console.log(r.id); break;
+  }
+  case 'guides': console.log(JSON.stringify((await op('guides', {})).result, null, 1)); break;
+  case 'print': { const r = (await op('print', { board: a[0], ...(a[1] ? { extra: spec(a[1]) } : {}) })).result; console.log(`${r.paper} "${r.title}" ${r.pages}쪽`); break; }
   case 'move': await op('move', { id: a[0], pos: [Number(a[1]), 0, Number(a[2])], ...(a[3] !== undefined ? { rotY: deg(a[3]) } : {}) }); console.log('ok'); break;
   case 'remove': await op('remove', { id: a[0] }); console.log('ok'); break;
   case 'connect': { const [obj, port] = split(a[1], '포트'); split(a[0], '플러그'); await op('connect', { plug: a[0], obj, port }); console.log('ok'); break; }
@@ -90,7 +106,7 @@ switch (cmd) {
   }
   case 'wifi': console.log((await op('wifi', { board: a[0], ssid: a[1], psk: a[2] })).result); break;
   case 'press': await op('sensorInput', { id: a[0], down: true }); await new Promise(r => setTimeout(r, Number(a[1]) || 500)); await op('sensorInput', { id: a[0], down: false }); console.log('ok'); break;
-  case 'set': { const v = a.slice(2).join(' '); await op('prop', { id: a[0], key: a[1], value: v !== '' && !isNaN(Number(v)) ? Number(v) : v === 'true' ? true : v === 'false' ? false : v }); console.log('ok'); break; }
+  case 'set': { const v = a.slice(2).join(' '); await op('prop', { id: a[0], key: a[1], value: a[1] === 'parts' ? JSON.parse(v) : v !== '' && !isNaN(Number(v)) ? Number(v) : v === 'true' ? true : v === 'false' ? false : v }); console.log('ok'); break; }
   case 'exp': if (a[2]) await op('prop', { id: a[0], key: 'expPeer', value: a[2] }); await op('prop', { id: a[0], key: 'exp', value: a[1] === 'off' ? '' : a[1] }); console.log('ok'); break;
   case 'arm': { const r = (await op('armRun', { id: a[0], action: a[1] || 'status' })).result; console.log(r.out); process.exitCode = r.code; break; }
   case 'accel': await op('prop', { id: a[0], key: 'accel', value: a[1] !== 'off' }); console.log('ok'); break;

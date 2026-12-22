@@ -170,11 +170,14 @@ namespace BoardLab {
           bool up = inet.Contains(e.id);
           body.Add(Ui.Box("rowx", State(up ? "running" : "off", up ? "인터넷 연결됨" : "인터넷 없음"), Ui.Lbl(up ? "" : "WAN 포트를 인터넷 단자에 연결하세요", "muted")));
         }
+        if (role == "printer") { body.Add(P("책상 위 실험을 실물로 만들기 위한 준비물·배선·설치 순서를 A4로 인쇄합니다. 켜진 PC에 USB로 연결되어 있어야 합니다.", "muted")); body.Add(Row(Ui.Btn("가이드 인쇄…", () => PrintMenu(e), "primary"))); }
+        if (role == "paper") { body.Add(P(Ui.Esc(props["title"].S()) + $" · A4 {props["pages"].I()}장")); body.Add(Row(Ui.Btn("PDF로 열기", () => OpenGuide(e), "primary"), Ui.Btn("PDF로 저장", () => OpenGuide(e, true)))); }
+        if (e.type == "custom") body.Add(P("<b>" + Ui.Esc(props["name"].S()) + "</b> " + Ui.Esc(props["desc"].S())));
         if (role == "label") {
           body.Add(Kv("제목", TextRow(e, "text", props["text"].S(), 20))); body.Add(Kv("설명", TextRow(e, "sub", props["sub"].S(), 30)));
         }
         if (role == "usb-can") ArmCard(e, body);
-        if (role == "prop") body.Add(P(kind == "block" ? "로봇팔이 집는 블록입니다. 팔 앞 20~33 cm 안에 두세요." : "로봇팔이 블록을 내려놓는 자리입니다. 팔 앞 20~33 cm 안에 두세요.", "muted"));
+        if (role == "prop" && e.type != "custom") body.Add(P(kind == "block" ? "로봇팔이 집는 블록입니다. 팔 앞 20~33 cm 안에 두세요." : "로봇팔이 블록을 내려놓는 자리입니다. 팔 앞 20~33 cm 안에 두세요.", "muted"));
         if (role == "usb-display") body.Add(P("케이블을 보드 USB에, 모니터의 HDMI 케이블을 이 어댑터에 꽂으면 그 모니터가 보드의 두 번째 화면이 됩니다(데스크톱이 켜져 있을 때).", "muted"));
         if (role == "usb-hub") body.Add(P("케이블을 보드에 꽂고, USB 장치를 허브 포트에 꽂습니다.", "muted"));
         if (role == "usb-wifi") body.Add(P("보드에 꽂으면 " + Ui.Code("wlan0") + " 이 생깁니다. 공유기의 Wi-Fi 이름이 검색됩니다.", "muted"));

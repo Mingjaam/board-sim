@@ -48,6 +48,46 @@ node tools/lab.mjs bench list                  # 이전 측정 기록
 node tools/lab.mjs time <보드> <셸 명령>        # 명령 하나의 실행 시간·CPU 시간·메모리
 ```
 
+### 실험 세트를 구성해 달라고 하면
+
+```
+node tools/lab.mjs kit list                    # 준비된 실험 세트 (버튼·LED, 온습도, 거리+서보, YOLO, 네트워크, 인터넷 센서)
+node tools/lab.mjs kit <세트> [x z]             # 부품·배선·자동 실험까지 한 번에. 좌표를 빼면 빈자리를 찾는다. undo 한 번으로 되돌아간다
+```
+
+- 목록에 맞는 것이 있으면 그것을 쓴다. 조금 다르면 세트를 놓은 뒤 `add`·`connect`·`set`으로 고친다. 맞는 것이 없으면 부품을 하나씩 놓아 구성하고 `placard`로 이름을 붙인다(가이드의 제목이 된다). 자주 쓸 만하면 `server/kits.js`에 세트를 더하자고 제안한다(서버 재시작 필요).
+- "빈 자리가 없습니다"가 나오면 마음대로 치우지 않는다. 지금 배치를 `layout save`로 저장하고 어떤 실험을 치울지 사용자에게 묻는다.
+- 화면에서는 부품이 하나씩 놓이고 선이 하나씩 꽂힌다(`web/js/assemble.js`). 부품을 하나씩 놓아 구성할 때도 `add`한 뒤 바로 `connect`하면 같은 순서로 보인다.
+- 놓은 뒤 `wait <보드> running 180`으로 켜지는지 확인하고 알린다.
+
+### 없는 물건을 추가해 달라고 하면
+
+1. 카탈로그(`types`)에 있으면 `add`.
+2. 없고 모양만 있으면 되는 물건(화분, 상자, 컵, 거치대…)은 코드를 고치지 말고 `make`로 만든다. 바로 화면에 나오고 재시작도 필요 없다.
+
+```
+node tools/lab.mjs make '{"name":"화분","desc":"…","parts":[{"shape":"cylinder","size":[0.07,0.06,0.07],"pos":[0,0.03,0],"color":"#b5653a"}, …]}' <x> <z> [rotDeg]
+node tools/lab.mjs set <id> parts '[…]'        # 만든 물건 고치기 (name, desc, parts)
+```
+
+- `shape`: box, cylinder, cone, sphere, torus(눕힌 고리, y가 두께), capsule, text(+Z를 보는 글자, `text`에 내용). `size`는 [폭, 높이, 깊이] m, `pos`는 도형 가운데 [x, y, z] m (책상 면이 y 0, 앞이 +z), `rot`은 도 단위. 그 밖에 `color` "#rrggbb", `metal`·`rough`·`clear`(투명) 0~1, `glow` 0~8. 도형 160개까지.
+- 실물 크기로, 도형을 충분히 써서 알아볼 수 있게 만든다. 도형끼리 같은 면에 겹치면 깜빡이므로 1 mm쯤 어긋나게 한다.
+3. 보드와 통신하는 새 부품(새 센서 등)은 코드가 필요하다. 아래 "코드 수정을 부탁하면"과 `CONTRIBUTING.md`의 순서를 따르고, 서버 재시작은 사용자 허락을 받은 뒤에 한다.
+
+### 가이드를 인쇄해 달라고 하면
+
+책상 위 실험을 실물로 만들기 위한 A4 문서(준비물·센서 배선·케이블·설치 순서·프로그램·확인·문제 해결)를 프린터가 뽑는다. 내용은 지금 책상의 부품과 배선에서 자동으로 만들어진다.
+
+```
+node tools/lab.mjs guides                      # 인쇄할 수 있는 실험과 프린터 상태
+node tools/lab.mjs print <보드id> ['{"goal":"…","steps":[{"t":"제목","d":"설명","warn":"주의"}],"cautions":["…"],"checks":["…"],"code":[{"t":"제목","code":"…"}]}']
+```
+
+- 뒤의 JSON은 덧붙일 내용이다(없어도 된다). 사용자가 목적을 따로 말했거나 세트에 없는 구성이면 채운다. 실물에서 해 보지 않은 것을 되는 것처럼 쓰지 않고, 가격·품번은 지어내지 않는다.
+- 프린터가 없으면 `kit printer`(PC 옆에 놓고 연결까지). 프린터는 켜진 멀티탭과 켜진 PC의 USB에 꽂혀 있어야 한다.
+- 쪽 그림은 열려 있는 웹 화면이 그린다. 웹 화면이 하나도 없으면 인쇄되지 않는다(Unity 앱만으로는 안 됨).
+- 나온 종이(`paper`)는 더블클릭하면 읽고 PDF로 저장한다. 책상·바닥·물건 위에 놓거나 벽에 붙일 수 있다.
+
 ### 규칙 (실물과 같다)
 
 - 보드가 켜지려면 세 가지가 모두 필요하다: ① 그 보드용 OS가 든 `microsd`가 `microsd` 포트에 ② 전원 어댑터의 `dc` 플러그가 보드 전원 포트에 ③ 어댑터의 `ac` 플러그가 켜진 멀티탭(`power_strip`) 콘센트 `o1`~`o4`에.
@@ -114,6 +154,10 @@ node tools/lab.mjs time <보드> <셸 명령>        # 명령 하나의 실행 �
 | `server/netsim.js` | 랜 케이블·허브·공유기 패킷 전달 |
 | `server/usbip.js` | 가상 USB 웹캠(UVC) |
 | `server/catalog.js` | 보드·주변기기 정의 |
+| `server/kits.js` | 실험 세트(부품·배선·자동 실험), 빈자리 찾기, 프린터 놓기 |
+| `server/guide.js`, `print.js` | 책상 구성 → 실물 설치 가이드 내용 / 인쇄 작업, 종이, PDF (쪽 그림은 `vms/docs/`) |
+| `server/custom.js`, `web/models/custom.js` | 도형 목록으로 만든 물건 (`make`) |
+| `web/js/docpages.js`, `print.js` | 가이드를 A4로 그리기 / 프린터 움직임, 종이 읽기 화면, 인쇄할 실험 고르기 |
 | `web/js/bench.js` | 3D 작업대, 케이블, 드래그 |
 | `web/js/main.js` | 정보 카드, 콘솔, 조작 모드 |
 | `web/js/parts.js`, `chat.js`, `display.js`, `camera.js` | 부품 선반(왼쪽 패널), 채팅창, 모니터 화면, 웹캠 영상 |

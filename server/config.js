@@ -14,8 +14,8 @@ export const QEMU_ENV = WIN ? process.env : { ...process.env, LD_LIBRARY_PATH: p
 export const QEMU_DATA = WIN ? [] : ['-L', 'tools/qemu/share', '-L', 'tools/qroot/usr/share/qemu'];
 export const PYTHON = WIN ? path.join(ROOT, '.venv', 'Scripts', 'python.exe') : path.join(ROOT, 'tools', 'env', 'bin', 'python');
 export const UEFI_CODE = path.join(QEMU_DIR, 'share', 'edk2-aarch64-code.fd');
-export const IMAGES = path.join(ROOT, 'images');      // base + golden OS images
-export const VMS = path.join(ROOT, 'vms');            // per-SD-card disks, lab state
+export const IMAGES = process.env.BOARDSIM_IMAGES || path.join(ROOT, 'images');      // base + golden OS images
+export const VMS = process.env.BOARDSIM_VMS || path.join(ROOT, 'vms');            // per-SD-card disks, lab state
 export const WEB = path.join(ROOT, 'web');
 export const GUEST = path.join(ROOT, 'guest');        // files served to guests
 

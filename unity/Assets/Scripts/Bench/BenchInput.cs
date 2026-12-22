@@ -69,7 +69,7 @@ namespace BoardLab {
       var gmat = ModelLib.Unlit(true); gmat.SetColor("_BaseColor", Lab.Hex(0x4cc2ff, 0.09f));
       grid = MarkObj("grid", Lab.Root, gm, gmat).gameObject; grid.SetActive(false);
     }
-    static void Overlay(Material m) { m.SetFloat("_ZTest", (float)UnityEngine.Rendering.CompareFunction.Always); m.renderQueue = 4000; }
+    internal static void Overlay(Material m) { m.SetFloat("_ZTest", (float)UnityEngine.Rendering.CompareFunction.Always); m.renderQueue = 4000; }
     static Transform MarkObj(string name, Transform parent, Mesh mesh, Material mat) {
       var go = new GameObject(name); go.transform.SetParent(parent, false); go.layer = 5;        // layer 5: helpers, hidden from the bench's own cameras
       go.AddComponent<MeshFilter>().sharedMesh = mesh;
@@ -415,6 +415,7 @@ namespace BoardLab {
           if (dd > max) { p.x = at.x + dx / dd * max; p.z = at.z + dz / dd * max; }
         }
         Lab.ClampToDesk(ref p.x, ref p.z); p.y = 0;
+        if (en.type == "paper") { en.obj.Remove("quat"); (en.obj["props"] as Newtonsoft.Json.Linq.JObject)?.Remove("at"); en.group.localRotation = Lab.RotY(en.RotY); }      // taken from the tray or off the wall
         en.group.localPosition = p;
         en.SetPos(p.x, p.z);
         foreach (var g in d.group) {

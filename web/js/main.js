@@ -11,6 +11,7 @@ import { CameraFeeds } from './camera.js';
 import { PartsShelf } from './parts.js';
 import { initWorkstation } from './workstation.js';
 import { initChat } from './chat.js';
+import { initPrint } from './print.js';
 import { clampToDesk } from '/models/room.js';
 import * as THREE from 'three';
 
@@ -76,7 +77,9 @@ const bench = new Bench(view, catalog, {
   onProgress: (n, of) => { if (!$('#loading')) return; $('#loading-text').textContent = `부품 놓는 중 ${n} / ${of}`; $('#loading-bar').style.width = `${Math.round(10 + 85 * n / of)}%`; },
   onReady: () => loaded(),
   onActivate: e => {
-    if (e.per?.role === 'pc') ws.openPC(e);
+    if (e.per?.role === 'printer') print.openPicker(e.id);
+    else if (e.per?.role === 'paper') print.read(e);
+    else if (e.per?.role === 'pc') ws.openPC(e);
     else if (e.per?.role === 'display' && ws.pcOf(e)) ws.openPC(ws.pcOf(e));
     else if (e.per?.role === 'display') enterControl(e);
     else if (e.per?.role === 'power-strip') act('switch', e);
@@ -91,7 +94,8 @@ setHint('');
 const displays = new Displays(bench, $('#vnc-pool'));
 const cameras = new CameraFeeds(bench);
 const liveInfo = {};      // board id -> latest report from its guest agent
-const ws = initWorkstation({ bench, net, toast, makeDraggable, liveInfo });
+const print = initPrint({ bench, net, toast, catalog, viewer: VIEWER });
+const ws = initWorkstation({ bench, net, toast, makeDraggable, liveInfo, print });
 displays.pcHook = ws;
 import('/models/plugs.js').then(m => { bench.plugInfo = m.PLUG_INFO; }).catch(() => {});
 
@@ -125,6 +129,13 @@ const reserved = new Set();
 /** Sets: several parts at once, already plugged together. */
 async function addKit(kit, x, z) {
   reserved.clear();
+  if (kit.startsWith('set:') || kit === 'printer') {
+    const r = await net.send('kit', { kit: kit.replace('set:', ''), near: [x, z] });
+    toast(r.note || (kit === 'printer' ? '프린터를 PC 옆에 놓고 연결했습니다. 더블클릭하면 가이드를 인쇄합니다' : `"${r.title}" 세트를 놓았습니다. 보드가 켜지면 실험이 저절로 시작됩니다`));
+    const w = kit === 'printer' ? 0.7 : 0.95;
+    bench.flyTo(new THREE.Vector3(r.at[0], w * 0.95, r.at[1] + w), new THREE.Vector3(r.at[0], 0.05, r.at[1]), 800);
+    return;
+  }
   if (kit === 'jetson' || kit === 'rdk') {
     const type = kit === 'jetson' ? 'jetson-nano' : 'rdk-x5';
     const board = await addAt(type, x, z);
@@ -204,8 +215,11 @@ function openMenu(h, x, y) {
       add('콘솔 열기', () => openConsole(e.id), '더블클릭');
       add('전원 버튼 누르기', () => act('power', e));
       if (liveInfo[e.id]) add(e.obj.props.gui ? '데스크톱 화면 끄기 (텍스트 콘솔)' : '데스크톱 화면 켜기 (GUI)', () => act('gui', e));
+      add('이 실험 가이드 인쇄', () => print.openPicker(null, e.id));
       add('성능 측정', () => ws.openBench(e.id));
     }
+    if (role === 'printer') add('가이드 인쇄…', () => print.openPicker(e.id), '더블클릭');
+    if (role === 'paper') { add('들고 읽기', () => print.read(e), '더블클릭'); add('PDF로 저장', () => { location.href = `/api/doc/${e.obj.props.doc}.pdf?save=1`; }); }
     if (role === 'display') { add(ws.pcOf(e) ? 'PC 화면 열기' : '이 화면 앞에 앉기', () => bench.api.onActivate(e), '더블클릭'); if (!ws.pcOf(e)) add('큰 창으로 보기', () => act('popout', e)); }
     if (role === 'pc') add('PC 화면 열기', () => ws.openPC(e), '더블클릭');
     if (role === 'power-strip') add(e.obj.props.on === false ? '스위치 켜기' : '스위치 끄기', () => act('switch', e), '더블클릭');
@@ -299,7 +313,7 @@ function renderCard(e) {
     if (i?.i2c?.length) rows.push(['I2C', i.i2c.map(a => '<code>0x' + a.toString(16) + '</code>').join(' ') + ' (버스 1)']);
     html += table(rows);
     if (i?.wifi) for (const r of bench.entities.values()) if (r.per?.role === 'router' && r.obj.props.ssid !== i.wifi.ssid) html += `<div class="row"><button data-wifi="${esc(r.id)}">Wi-Fi 연결: ${esc(r.obj.props.ssid)}</button></div>`;
-    html += `<div class="row"><button data-act="power">전원 버튼</button><button data-act="console">콘솔</button><button data-act="bench">성능 측정</button><button data-act="focus">가까이</button></div>`;
+    html += `<div class="row"><button data-act="power">전원 버튼</button><button data-act="console">콘솔</button><button data-act="bench">성능 측정</button><button data-act="guide">가이드 인쇄</button><button data-act="focus">가까이</button></div>`;
     // Text console or desktop on the board's screen.
     if (i) html += `<div class="row"><button data-act="gui" class="${o0.props.gui ? '' : 'primary'}">${o0.props.gui ? '데스크톱 끄기 (텍스트 콘솔로)' : '데스크톱 화면 켜기 (GUI)'}</button></div>${o0.props.gui ? '<p class="muted">모니터에 데스크톱이 나옵니다. 바탕화면의 <b>YOLO Detect</b> 를 더블클릭하면 웹캠 물체 인식이 시작됩니다 (웹캠을 보드에 꽂아 두세요).</p>' : ''}`;
     if (i && !i.guiAvailable) html += `<p class="muted">${o0.props.gui ? '이 SD 카드에 데스크톱을 설치하는 중입니다. 10~20분 걸리고, 끝나면 화면이 저절로 바뀝니다.' : '이 SD 카드에는 데스크톱(GUI)이 아직 없습니다. 켜면 먼저 설치합니다(10~20분).'}</p>`;
@@ -318,6 +332,9 @@ function renderCard(e) {
     const p = e.per, o = e.obj;
     if (p.role === 'bootdisk') html += table([['담긴 OS', esc(catalog.boards[o.props.image]?.osName)], ['대상 보드', esc(catalog.boards[o.props.image]?.short)], ['호스트 이름', `<code>${esc(o.props.hostname)}</code>`]]);
     if (p.role === 'power-strip') html += `<p><span class="state ${o.props.on === false ? 'off' : 'running'}">${o.props.on === false ? '스위치 꺼짐' : '스위치 켜짐'}</span></p><div class="row"><button data-act="switch" class="primary">${o.props.on === false ? '켜기' : '끄기'}</button></div>`;
+    if (p.role === 'printer') html += '<p class="muted">책상 위 실험을 실물로 만들기 위한 준비물·배선·설치 순서를 A4로 인쇄합니다. 켜진 PC에 USB로 연결되어 있어야 합니다.</p><div class="row"><button data-act="guide" class="primary">가이드 인쇄…</button></div>';
+    if (p.role === 'paper') html += `<p><b>${esc(o.props.title)}</b> <span class="muted">A4 ${o.props.pages}장</span></p><p class="muted">끌어서 아무 데나 놓거나 벽에 붙일 수 있습니다.</p><div class="row"><button data-act="read" class="primary">들고 읽기</button><a class="btn" href="/api/doc/${esc(o.props.doc)}.pdf?save=1">PDF로 저장</a></div>`;
+    if (o.type === 'custom') html += `<p><b>${esc(o.props.name)}</b></p><p class="muted">${esc(o.props.desc || '')}</p><p class="muted">Claude에게 "색을 바꿔 줘"처럼 말하면 고칠 수 있습니다.</p>`;
     if (p.role === 'power') html += `<p class="muted">본체를 멀티탭에 끌어다 꽂아야 전기가 들어옵니다.</p>`;
     if (p.role === 'display') html += ws.pcOf(e) ? `<div class="row"><button data-act="pc" class="primary">PC 화면 열기</button></div>` : `<div class="row"><button data-act="control" class="primary">이 화면 앞에 앉기</button><button data-act="popout">큰 창으로 보기</button></div>`;
     if (p.role === 'pc') {
@@ -334,7 +351,7 @@ function renderCard(e) {
       ['비밀번호', `<input data-text="psk" value="${esc(o.props.psk)}" maxlength="63">`]]) + `<p class="muted">LAN 포트와 Wi-Fi가 한 네트워크이고 DHCP로 192.168.x.100부터 주소를 줍니다. 보드에서는 <code>wifi-connect 이름 비밀번호</code>.</p><p><span class="state ${inet.includes(e.id) ? 'running' : 'off'}">${inet.includes(e.id) ? '인터넷 연결됨' : '인터넷 없음'}</span> <span class="muted">${inet.includes(e.id) ? '' : 'WAN 포트를 인터넷 단자에 연결하세요'}</span></p>`;
     if (p.role === 'label') html += table([['제목', `<input data-text="text" value="${esc(o.props.text || '')}" maxlength="20">`], ['설명', `<input data-text="sub" value="${esc(o.props.sub || '')}" maxlength="30">`]]) + '<p class="muted">글자를 바꾼 뒤 새로고침하면 이름표에 반영됩니다.</p>';
     if (p.role === 'usb-can') html += armCard(e);
-    if (p.role === 'prop') html += `<p class="muted">${p.kind === 'block' ? '로봇팔이 집는 블록입니다. 팔 앞 20~33 cm 안에 두세요.' : '로봇팔이 블록을 내려놓는 자리입니다. 팔 앞 20~33 cm 안에 두세요.'}</p>`;
+    if (p.role === 'prop' && o.type !== 'custom') html += `<p class="muted">${p.kind === 'block' ? '로봇팔이 집는 블록입니다. 팔 앞 20~33 cm 안에 두세요.' : '로봇팔이 블록을 내려놓는 자리입니다. 팔 앞 20~33 cm 안에 두세요.'}</p>`;
     if (p.role === 'usb-display') html += '<p class="muted">케이블을 보드 USB에, 모니터의 HDMI 케이블을 이 어댑터에 꽂으면 그 모니터가 보드의 두 번째 화면이 됩니다(데스크톱이 켜져 있을 때).</p>';
     if (p.role === 'usb-hub') html += '<p class="muted">케이블을 보드에 꽂고, USB 장치를 허브 포트에 꽂습니다.</p>';
     if (p.role === 'usb-wifi') html += '<p class="muted">보드에 꽂으면 <code>wlan0</code> 이 생깁니다. 공유기의 Wi-Fi 이름이 검색됩니다.</p>';
@@ -396,6 +413,8 @@ function act(name, e) {
   if (name === 'console') openConsole(e.id);
   if (name === 'focus') bench.focus(e);
   if (name === 'bench') ws.openBench(e.id);
+  if (name === 'guide') print.openPicker(e.board ? null : e.id, e.board ? e.id : null);
+  if (name === 'read') print.read(e);
   if (name === 'accel') { $('#card').dataset.id = ''; net.send('prop', { id: e.id, key: 'accel', value: !e.obj.props.accel }).catch(fail); }
   if (name === 'realcam') { $('#card').dataset.id = ''; cameras.realTried = false; net.send('prop', { id: e.id, key: 'real', value: !e.obj.props.real }).then(() => setTimeout(() => { $('#card').dataset.id = ''; renderCard(e); }, 1500)).catch(fail); }
   if (name === 'pc') ws.openPC(e.per.role === 'pc' ? e : ws.pcOf(e));
@@ -412,7 +431,7 @@ function act(name, e) {
 /** Put a copy of every selected object next to the original. */
 function duplicate() {
   for (const e of bench.sel) {
-    const { rest, hostname, line, ...props } = e.obj.props;
+    const { rest, hostname, line, at, slot, kit, ...props } = e.obj.props;
     const [x, z] = clampToDesk(e.obj.pos[0] + 0.08, e.obj.pos[2] + 0.08, 0.04);
     net.send('add', { type: e.type, pos: [x, 0, z], rotY: e.obj.rotY || 0, props }).catch(fail);
   }
@@ -719,7 +738,7 @@ addEventListener('keydown', e => {
     e.preventDefault();
     return;
   }
-  if (e.target.closest?.('#drawer, #chat, .screenwin, .pcwin, .benchwin, input, textarea, select, dialog')) return;
+  if (e.target.closest?.('#drawer, #chat, .screenwin, .pcwin, .benchwin, .reader, .guidewin, input, textarea, select, dialog')) return;
   if (e.code === 'Tab') { setShelf($('#parts').hidden, true); e.preventDefault(); return; }
   if (e.ctrlKey || e.metaKey) {
     const step = name => net.send(name).then(ok => { if (!ok) toast(name === 'undo' ? '더 되돌릴 것이 없습니다' : '다시 실행할 것이 없습니다'); }).catch(fail);
@@ -752,7 +771,7 @@ addEventListener('keyup', e => {
 // angle. Speed scales with zoom so it feels the same near and far; Shift is faster.
 const held = new Set();
 const MOVE_KEYS = ['KeyW', 'KeyA', 'KeyS', 'KeyD'];
-const typing = e => !!e.target.closest?.('#drawer, #chat, .screenwin, .pcwin, .benchwin, input, textarea, select, dialog');
+const typing = e => !!e.target.closest?.('#drawer, #chat, .screenwin, .pcwin, .benchwin, .reader, .guidewin, input, textarea, select, dialog');
 addEventListener('keydown', e => { if (MOVE_KEYS.includes(e.code) && !control && !typing(e) && !e.ctrlKey && !e.metaKey && !e.altKey) held.add(e.code); });
 addEventListener('keyup', e => held.delete(e.code));
 addEventListener('blur', () => held.clear());
@@ -798,7 +817,7 @@ bench.frameHooks.push(() => {
     const p = labelAt.copy(e.group.position); p.y += (e.group.userData.size?.y || 0.03) + 0.02;
     p.project(bench.camera);
     // Written only when it changes, and moved by the compositor (transform) rather than by laying the page out again.
-    const show = p.z < 1 && !control && Math.abs(p.x) < 1.2 && Math.abs(p.y) < 1.2;
+    const show = p.z < 1 && !control && e.group.visible && Math.abs(p.x) < 1.2 && Math.abs(p.y) < 1.2;
     const place = show ? `${((p.x + 1) / 2 * w).toFixed(1)}px ${((1 - p.y) / 2 * h).toFixed(1)}px` : '';
     if (el._show !== show) { el._show = show; el.style.display = show ? '' : 'none'; }
     if (show && el._place !== place) { el._place = place; el.style.translate = place; }
@@ -880,13 +899,14 @@ net.on('oled', m => { oled[m.id] = m.fb; });
 net.on('state', m => { for (const k of Object.keys(gpio)) delete gpio[k]; Object.assign(gpio, m.gpio || {}); Object.assign(pwm, m.pwm || {}); Object.assign(oled, m.oled || {}); for (const [k, v] of Object.entries(m.arms || {})) arms[k] = { ...v, fresh: true }; inet = m.inet || []; ws.setState(m.pcs); bench.setWifi(m.wifi); bench.applyState(m); });
 net.on('gpio', m => { gpio[m.id] = m; });
 net.on('status', m => {
-  bench.setStatus(m.id, m.status);
+  bench.statusNews(m.id, m.status);
   if (m.status.state === 'error') toast(`${m.id}: ${m.status.msg}`, true);
 });
 net.on('moved', m => {
   const e = bench.entities.get(m.id);
   if (!e || bench.drag?.entity === e || bench.drag?.rotate === e) return;
   e.obj.pos = m.pos; e.obj.rotY = m.rotY;
+  if (e.type === 'paper') { if (m.quat) e.obj.quat = m.quat; else delete e.obj.quat; if (!m.tray) { delete e.obj.props.at; } if (e.group) placeObject(e.group, e.obj); bench.shadowSoon(); return; }
   if (e.group && !bench.hostOf(`${e.id}:ac`)) { e.group.position.set(m.pos[0], 0, m.pos[2]); e.group.rotation.set(0, m.rotY || 0, 0); }
   bench.dirty = true;
 });
@@ -904,7 +924,7 @@ net.on('phys', m => {
 let sizesSent = '';
 setInterval(() => {
   const sizes = {};
-  for (const e of bench.entities.values()) { const z = e.group?.userData.size; if (z && e.obj?.type) sizes[e.obj.type] = [z.x, z.y, z.z]; }
+  for (const e of bench.entities.values()) { const z = e.group?.userData.size; if (z && e.obj?.type && e.type !== 'custom' && e.type !== 'paper') sizes[e.obj.type] = [z.x, z.y, z.z]; }
   const key = JSON.stringify(sizes);
   if (key !== sizesSent && Object.keys(sizes).length) { sizesSent = key; net.send('sizes', { sizes }).catch(() => { sizesSent = ''; }); }
 }, 5000);
@@ -915,4 +935,4 @@ net.on('info', m => {
 });
 net.on('error', m => toast(m.error, true));
 net.connect();
-window.lab = { bench, displays, cameras, net, ws, shelf };     // for debugging from the browser console
+window.lab = { bench, displays, cameras, net, ws, shelf, print };     // for debugging from the browser console
