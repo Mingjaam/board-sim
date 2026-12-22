@@ -1,6 +1,8 @@
 // USB flash drive. It is its own plug: origin at the USB-A mating plane, metal toward -Z, body toward +Z, +Y up.
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+import { usbAMetal as usbAShell } from './plugs.js';
+import { Kit, cbox, extrude, slab, latheZ, lathe, rrect, hole, frame, decal } from './detail.js';
 
 const mm = 1e-3;
 const _mats = {};
@@ -54,26 +56,9 @@ function labelTop(w, d, tex, fallback, x, y, z) {
 // mating plane at z = 0, 12.0 x 4.5 mm shell reaching 11.75 mm into the port (-Z), hollow side up (+Y).
 const USB_A_INSERT = 11.75 * mm;
 function usbAMetal(tongueColor = 0xe9e9e6) {
-  const depth = USB_A_INSERT, back = 0.8 * mm, t = 0.3 * mm, W = 12 * mm, H = 4.5 * mm;
-  const nickel = std('nickel', 0xb4b9c0, 0.36, 1, { side: THREE.DoubleSide });
-  const gold = std('gold', 0xdaa520, 0.3, 1);
-  const dark = std('dark', 0x050506, 0.9);
-  const shape = new THREE.Shape([[-W / 2, -H / 2], [W / 2, -H / 2], [W / 2, H / 2], [-W / 2, H / 2]].map(([x, y]) => new THREE.Vector2(x, y)));
-  const a = W / 2 - t, b = H / 2 - t;
-  shape.holes.push(new THREE.Path([[-a, b], [a, b], [a, -b], [-a, -b]].map(([x, y]) => new THREE.Vector2(x, y))));
-  const geo = new THREE.ExtrudeGeometry(shape, { depth: depth + back, bevelEnabled: false });
-  geo.translate(0, 0, -depth);
   const g = part('usb-a-plug', 'USB Type-A 플러그',
     '보드의 USB 포트에 직접 꽂는 금속 커넥터입니다. 접점 4개로 5V 전원과 데이터(D+/D−)를 주고받습니다.');
-  g.add(sh(new THREE.Mesh(geo, nickel)));
-  g.add(box(11.2 * mm, 1.85 * mm, depth - 0.6 * mm, std('tongue' + tongueColor, tongueColor, 0.5), 0, -0.98 * mm, -(depth - 0.6 * mm) / 2));
-  for (const [x, l] of [[-3.5, 7.4], [-1.0, 6.4], [1.0, 6.4], [3.5, 7.4]]) {
-    g.add(box(1.0 * mm, 0.06 * mm, l * mm, gold, x * mm, -0.03 * mm, -depth + 1.2 * mm + (l * mm) / 2));
-  }
-  for (const sy of [1, -1]) for (const sx of [1, -1]) {
-    g.add(box(2.5 * mm, 0.04 * mm, 2.0 * mm, dark, sx * 2.9 * mm, sy * 2.26 * mm, -depth + 5.2 * mm));
-  }
-  g.add(box(11.4 * mm, 3.9 * mm, 0.4 * mm, dark, 0, 0, back - 0.3 * mm));
+  usbAShell(g, USB_A_INSERT, 0.8 * mm, std('tongue' + tongueColor, tongueColor, 0.5));
   return g;
 }
 function finishSelfPlug(g, type, title, desc) {
@@ -98,8 +83,15 @@ export function build(opts = {}) {
 
   const body = part('usb-drive-body', '메모리 본체',
     '낸드 플래시 메모리와 USB 컨트롤러 칩이 들어 있는 케이스입니다. 꽂으면 VM에서 USB 대용량 저장장치(/dev/sdX)로 인식됩니다.');
-  body.add(rbox(W, H, L, 2.2 * mm, black, 0, 0, z0 + L / 2));
-  body.add(rbox(W + 0.3 * mm, H + 0.3 * mm, 9 * mm, 2.2 * mm, accent, 0, 0, z0 + L - 8 * mm));
+  {
+    const k = new Kit(), metal = std('body', 0x8f949b, 0.34, 0.85), end = 7 * mm;
+    k.add(black, extrude(rrect(W - 0.5 * mm, H - 0.5 * mm, 2 * mm), 6 * mm, 1 * mm, 6, z0));                                   // nose
+    k.add(metal, extrude(rrect(W, H, 2.2 * mm), L - 5 * mm - end, 0.35 * mm, 6, z0 + 5 * mm));                                 // brushed sleeve
+    k.add(accent, extrude(rrect(W + 0.3 * mm, H + 0.3 * mm, 2.3 * mm), 1.6 * mm, 0.4 * mm, 6, z0 + L - end - 0.8 * mm));       // coloured band
+    k.add(black, extrude(rrect(W - 0.2 * mm, H - 0.2 * mm, 2.1 * mm), end, 1.3 * mm, 6, z0 + L - end));
+    for (const s of [-1, 1]) for (let i = 0; i < 5; i++) k.add(black, cbox(0.6 * mm, 4.4 * mm, 0.7 * mm, 0.2 * mm), s * W / 2, 0, z0 + (12 + i * 1.6) * mm);
+    k.into(body);
+  }
   const tex = canvasTex(256, 384, (c, w, h) => {
     c.fillStyle = '#c9ccd0'; c.fillRect(0, 0, w, h);
     c.fillStyle = '#15161a'; c.textAlign = 'center';
@@ -113,11 +105,11 @@ export function build(opts = {}) {
   g.add(body);
 
   const ledMat = new THREE.MeshStandardMaterial({ color: 0x103018, emissive: 0x22ff66, emissiveIntensity: 0.15, roughness: 0.4 });
-  const led = sh(new THREE.Mesh(new THREE.SphereGeometry(0.9 * mm, 12, 8), ledMat));
-  led.position.set(0, H / 2 - 0.3 * mm, z0 + 26.5 * mm);
+  const led = sh(new THREE.Mesh(new THREE.CapsuleGeometry(0.6 * mm, 2 * mm, 4, 10).rotateZ(Math.PI / 2), ledMat));
+  led.position.set(0, H / 2 - 0.35 * mm, z0 + 27.5 * mm);
   g.add(part('usb-drive-led', '동작 표시 LED', '데이터를 읽거나 쓰는 동안 깜빡입니다. 깜빡일 때 뽑으면 파일 시스템이 손상될 수 있습니다.', led));
 
-  const loop = sh(new THREE.Mesh(new THREE.TorusGeometry(4.2 * mm, 1.3 * mm, 8, 20, Math.PI), black));
+  const loop = sh(new THREE.Mesh(new THREE.TorusGeometry(4.2 * mm, 1.3 * mm, 10, 28, Math.PI), black));
   loop.rotation.x = Math.PI / 2;
   loop.position.set(0, 0, z0 + L - 0.6 * mm);
   g.add(part('usb-drive-loop', '고리 구멍', '열쇠고리나 스트랩을 걸 수 있는 고리입니다.', loop));

@@ -1,6 +1,7 @@
 // Full-size ANSI 104-key USB keyboard. Units: metres, Y up, spacebar edge toward +Z.
 import * as THREE from 'three';
-import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { Kit, mm, crease, cbox, box as brick, slab, rrect, frame, prints, silkText } from './detail.js';
 
 const U = 0.01905;                 // key pitch (standard 19.05 mm = 0.75")
 const COLS = 22.5, ROWS = 6.5;     // layout extent in key units
@@ -69,47 +70,22 @@ const LOCK_LEDS = [
   { id: 'num', label: 'Num', x: 19.25 }, { id: 'caps', label: 'Caps', x: 20.25 }, { id: 'scroll', label: 'Scroll', x: 21.25 },
 ];
 
-// Tapered keycap in a unit footprint (x,z in -0.5..0.5; y in metres). The taper is
-// corrected per instance in the vertex shader so wide keys keep a constant slope.
-function keycapGeometry() {
-  const span1 = U - KEY_GAP;
-  const a = 0.5, b = 0.5 - TAPER_SIDE / span1, c = 0.5 - TAPER_TOP / span1;
-  const rings = [[a, 0], [b, SHOULDER_Y], [c, KEY_H]];
-  const pos = [];
-  const quad = (p0, p1, p2, p3) => pos.push(...p0, ...p1, ...p2, ...p0, ...p2, ...p3);
-  const corner = (r, y, i) => { const sx = [-1, 1, 1, -1][i], sz = [1, 1, -1, -1][i]; return [sx * r, y, sz * r]; };
-  for (let k = 0; k < 2; k++) {
-    const [r0, y0] = rings[k], [r1, y1] = rings[k + 1];
-    for (let i = 0; i < 4; i++) {
-      const j = (i + 1) % 4;
-      quad(corner(r0, y0, i), corner(r0, y0, j), corner(r1, y1, j), corner(r1, y1, i));
-    }
+const DISH = 0.00045;             // depth of the finger scoop
+const dish = (x, w) => -DISH * Math.max(0, 1 - (2 * x / w) ** 2);
+// One moulded keycap: rounded corners, sloped skirt, softened shoulder and a scooped top.
+function keycap(sx, sz, cx, cz) {
+  const N = 2, ringAt = (inset, y, r) => { const X = sx / 2 - inset, Z = sz / 2 - inset, o = []; for (let c = 0; c < 4; c++) for (let i = 0; i <= N; i++) { const a = (c + i / N) * Math.PI / 2; o.push([(c === 0 || c === 3 ? 1 : -1) * (X - r) + Math.cos(a) * r, y, (c < 2 ? 1 : -1) * (Z - r) + Math.sin(a) * r]); } return o; };
+  const R = [ringAt(0, 0, 0.0007), ringAt(TAPER_SIDE, SHOULDER_Y, 0.0016), ringAt(TAPER_TOP, KEY_H, 0.0018)], P = [], tri = (a, b, c) => P.push(...a, ...b, ...c), n = R[0].length;
+  for (let k = 0; k < 2; k++) for (let i = 0; i < n; i++) { const j = (i + 1) % n; tri(R[k][i], R[k + 1][i], R[k][j]); tri(R[k][j], R[k + 1][i], R[k + 1][j]); }
+  // scooped top: strips across the width between the straight front and rear edges
+  const w = sx - 2 * TAPER_TOP, d = sz - 2 * TAPER_TOP, S = 6, zAt = x => { const e = Math.abs(x) - (w / 2 - 0.0018); return d / 2 - (e > 0 ? 0.0018 - Math.sqrt(Math.max(0, 0.0018 ** 2 - e * e)) : 0); };
+  for (let i = 0; i < S; i++) {
+    const xa = -w / 2 + w * i / S, xb = -w / 2 + w * (i + 1) / S, ya = KEY_H + dish(xa, w), yb = KEY_H + dish(xb, w), za = zAt(xa), zb = zAt(xb);
+    tri([xa, ya, -za], [xa, ya, za], [xb, yb, zb]); tri([xa, ya, -za], [xb, yb, zb], [xb, yb, -zb]);
+    for (const s of [-1, 1]) { const a = [xa, KEY_H, s * za], b = [xb, KEY_H, s * zb], c = [xb, yb, s * zb], e = [xa, ya, s * za]; s > 0 ? (tri(a, b, c), tri(a, c, e)) : (tri(b, a, e), tri(b, e, c)); }
   }
-  quad(corner(c, KEY_H, 0), corner(c, KEY_H, 1), corner(c, KEY_H, 2), corner(c, KEY_H, 3));
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  g.computeVertexNormals();
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.translate(cx, -KEY_SUNK, cz);
   return g;
-}
-
-function keycapMaterial() {
-  const m = new THREE.MeshStandardMaterial({ color: 0x222326, roughness: 0.6, metalness: 0.0 });
-  m.onBeforeCompile = (shader) => {
-    shader.vertexShader = shader.vertexShader.replace('#include <begin_vertex>', `
-      #include <begin_vertex>
-      #ifdef USE_INSTANCING
-      {
-        float kx = length(instanceMatrix[0].xyz);
-        float kz = length(instanceMatrix[2].xyz);
-        float inset = position.y > ${(SHOULDER_Y + 0.0001).toFixed(6)} ? ${TAPER_TOP.toFixed(6)} : (position.y > 0.0001 ? ${TAPER_SIDE.toFixed(6)} : 0.0);
-        transformed.x = sign(position.x) * (0.5 - inset / kx);
-        transformed.z = sign(position.z) * (0.5 - inset / kz);
-      }
-      #endif
-    `);
-  };
-  m.customProgramCacheKey = () => 'keycap-taper-v1';
-  return m;
 }
 
 function legendTexture(keys) {
@@ -162,7 +138,7 @@ export function build(opts = {}) {
   const mCase = new THREE.MeshStandardMaterial({ color: 0x17181a, roughness: 0.75, metalness: 0.02 });
   const mPlate = new THREE.MeshStandardMaterial({ color: 0x0d0d0e, roughness: 0.9 });
   const mRubber = new THREE.MeshStandardMaterial({ color: 0x0a0a0a, roughness: 0.98 });
-  const mKey = keycapMaterial();
+  const mKey = new THREE.MeshStandardMaterial({ color: 0x222326, roughness: 0.6 });
 
   const keys = layout();
   const tiltAng = Math.atan2(REAR_H - FRONT_H, CASE_D);
@@ -195,7 +171,18 @@ export function build(opts = {}) {
   }
   gCase.add(mk(caseGeo, mCase));
   for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
-    gCase.add(mk(new THREE.BoxGeometry(0.030, FOOT + 0.0004, 0.008), mRubber, sx * 0.19, (FOOT + 0.0004) / 2, sz * 0.056));
+    gCase.add(mk(slab(rrect(0.030, 0.008, 0.003), FOOT + 0.0004, 0.0002, 4), mRubber, sx * 0.19, 0, sz * 0.056));
+  }
+  {
+    const k = new Kit();
+    // joint between the two case halves
+    for (const s of [-1, 1]) k.add(mPlate, brick(0.04 * mm, 0.35 * mm, CASE_D - 0.008), s * CASE_W / 2, 6.2 * mm, 0);
+    k.add(mPlate, brick(CASE_W - 0.008, 0.35 * mm, 0.04 * mm), 0, 6.2 * mm, -CASE_D / 2); k.add(mPlate, brick(CASE_W - 0.008, 0.35 * mm, 0.04 * mm), 0, 5 * mm, CASE_D / 2);
+    // folding feet, closed
+    for (const s of [-1, 1]) k.add(mPlate, cbox(0.024, 0.5 * mm, 0.014, 0.2 * mm), s * 0.15, FOOT - 0.1 * mm, -0.05);
+    k.into(gCase);
+    const p = prints([{ w: 0.09, d: 0.045, m: frame([0, FOOT - 0.05 * mm, 0], [0, -1, 0], [0, 0, 1]), draw: g => { g.fillStyle = '#c9cbc9'; g.fillRect(-45, -22, 90, 44); g.fillStyle = '#222'; silkText(g, 'USB KEYBOARD', -40, -14, 6, { align: 'left' }); ['Model: BL-K104', 'Rating: 5V DC 100mA', 'HID Compliant'].forEach((t, i) => silkText(g, t, -40, -4 + i * 6, 4, { align: 'left', bold: false })); } }], 10);
+    if (p) gCase.add(p);
   }
 
   // --- tilted deck: everything that sits on the sloped top surface -----------------
@@ -211,7 +198,7 @@ export function build(opts = {}) {
   const gWell = part(deck, 'plate', '보강판',
     '키 스위치가 고정되는 판입니다. 아래에는 눌린 키의 위치를 읽어 내는 멤브레인 회로(키 매트릭스)가 깔려 있습니다.');
   for (const [x, y, w, h] of wells) {
-    const m = mk(new THREE.BoxGeometry(w * U + 0.0016, 0.0006, h * U + 0.0016), mPlate, ux(x + w / 2), 0.0003, uz(y + h / 2));
+    const m = mk(slab(rrect(w * U + 0.0022, h * U + 0.0022, 0.0015), 0.0006, 0, 3, -0.0003), mPlate, ux(x + w / 2), 0.0003, uz(y + h / 2));
     m.castShadow = false;
     gWell.add(m);
   }
@@ -219,24 +206,19 @@ export function build(opts = {}) {
   // keys
   const gKeys = part(deck, 'keys', '키캡 (104키)',
     '표준 ANSI 104키 배열입니다. 키를 누르면 컨트롤러가 USB HID 키보드 리포트로 보드에 전달하고, 리눅스에서는 /dev/input 이벤트로 읽힙니다.');
-  const keyMesh = new THREE.InstancedMesh(keycapGeometry(), mKey, keys.length);
-  keyMesh.name = 'keycaps';
-  keyMesh.castShadow = true; keyMesh.receiveShadow = true;
-  const mat4 = new THREE.Matrix4(), q = new THREE.Quaternion(), p = new THREE.Vector3(), s = new THREE.Vector3();
+  const caps = [];
   const legendPos = [], legendUv = [], legendIdx = [];
   const topY = KEY_H - KEY_SUNK;
-  const addQuad = (cx, cz, hw, hz, u0, v0, u1, v1) => {
-    const n = legendPos.length / 3;
-    legendPos.push(cx - hw, topY + 0.00008, cz - hz, cx + hw, topY + 0.00008, cz - hz, cx + hw, topY + 0.00008, cz + hz, cx - hw, topY + 0.00008, cz + hz);
-    legendUv.push(u0, v0, u1, v0, u1, v1, u0, v1);
-    legendIdx.push(n, n + 2, n + 1, n, n + 3, n + 2);
+  const addQuad = (cx, cz, hw, hz, u0, v0, u1, v1) => {            // follows the scoop of the cap
+    const n = legendPos.length / 3, S = 6;
+    for (let i = 0; i <= S; i++) { const t = i / S, x = (2 * t - 1) * hw, y = topY + dish(x, 2 * hw) + 0.00006; legendPos.push(cx + x, y, cz - hz, cx + x, y, cz + hz); legendUv.push(u0 + (u1 - u0) * t, v0, u0 + (u1 - u0) * t, v1); }
+    for (let i = 0; i < S; i++) { const a = n + i * 2; legendIdx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
   };
   const keyInfo = [];
   keys.forEach((k, i) => {
     const sx = k.w * U - KEY_GAP, sz = k.h * U - KEY_GAP;
     const cx = ux(k.x + k.w / 2), cz = uz(k.y + k.h / 2);
-    p.set(cx, -KEY_SUNK, cz); s.set(sx, 1, sz);
-    keyMesh.setMatrixAt(i, mat4.compose(p, q, s));
+    caps.push(keycap(sx, sz, cx, cz));
     // legend quad covering the top face; atlas is a top view of the layout
     const hw = sx / 2 - TAPER_TOP, hz = sz / 2 - TAPER_TOP;
     const uc = (k.x + k.w / 2) / COLS, vc = (k.y + k.h / 2) / ROWS;
@@ -244,8 +226,8 @@ export function build(opts = {}) {
     addQuad(cx, cz, hw, hz, uc - du, 1 - (vc - dv), uc + du, 1 - (vc + dv));
     keyInfo.push({ code: k.code, label: k.label.replace('\n', ' '), instanceId: i, w: k.w, h: k.h, pos: [cx, cz] });
   });
-  keyMesh.instanceMatrix.needsUpdate = true;
-  keyMesh.computeBoundingBox(); keyMesh.computeBoundingSphere();
+  const keyMesh = mk(crease(mergeGeometries(caps), 38), mKey);
+  keyMesh.name = 'keycaps'; keyMesh.castShadow = false;      // the case throws the same shadow on the desk
   gKeys.add(keyMesh);
 
   // lock LEDs above the numpad
@@ -254,7 +236,7 @@ export function build(opts = {}) {
   const lockLeds = {};
   for (const l of LOCK_LEDS) {
     const mLed = new THREE.MeshStandardMaterial({ color: 0x1d3b22, emissive: 0x22ff55, emissiveIntensity: l.id === 'num' ? 1.6 : 0.0, roughness: 0.4 });
-    const led = mk(new THREE.BoxGeometry(0.004, 0.0008, 0.0016), mLed, ux(l.x), 0.0004, uz(0.36));
+    const led = mk(cbox(0.004, 0.0008, 0.0016, 0.0002), mLed, ux(l.x), 0.0004, uz(0.36));
     led.castShadow = false;
     gLeds.add(led);
     lockLeds[l.id] = led;
@@ -289,6 +271,7 @@ export function build(opts = {}) {
   const relief = mk(new THREE.CylinderGeometry(0.0032, 0.0026, 0.010, 12), mRubber, 0, 0.013, -CASE_D / 2 - 0.004);
   relief.rotation.x = Math.PI / 2;
   gCable.add(relief);
+  { const k = new Kit(); for (let i = 0; i < 4; i++) k.add(mRubber, new THREE.TorusGeometry(0.0026 + i * 0.00015, 0.0005, 6, 18), 0, 0.013, -CASE_D / 2 - 0.008 + i * 0.0018); k.into(gCable); }
 
   // --- finalise ---------------------------------------------------------------
   const box = new THREE.Box3().setFromObject(inner);

@@ -4,11 +4,22 @@ import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.j
 
 const COLORS = { red: 0xd9423a, blue: 0x2f6fd0, green: 0x3a9a4c, yellow: 0xe8b522 };
 
+// Faint grain of painted beech, shared by every block. Kept within a few percent of white so the block's colour stays what the cameras expect.
+let grain;
+function woodGrain() {
+  if (grain !== undefined || typeof document === 'undefined') return grain;
+  const c = document.createElement('canvas'); c.width = c.height = 256; const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, 256, 256);
+  let n = 7; const R = () => (n = (n * 16807) % 2147483647) / 2147483647;
+  for (let i = 0; i < 90; i++) { const y = R() * 256, a = 2 + R() * 5, w = 0.6 + R() * 2.2; g.strokeStyle = `rgba(90,60,40,${0.03 + R() * 0.07})`; g.lineWidth = w; g.beginPath(); for (let x = -4; x <= 260; x += 12) g.lineTo(x, y + Math.sin(x / 60 + i) * a); g.stroke(); }
+  grain = new THREE.CanvasTexture(c); grain.colorSpace = THREE.SRGBColorSpace; grain.anisotropy = 4;
+  return grain;
+}
+
 export function build(opts = {}) {
   const p = opts.props || {}, s = p.size || 0.03;
   const root = new THREE.Group();
   root.name = 'block';
-  const m = new THREE.Mesh(new RoundedBoxGeometry(s, s, s, 3, s * 0.08), new THREE.MeshStandardMaterial({ color: COLORS[p.color] ?? 0xd9423a, roughness: 0.6 }));
+  const m = new THREE.Mesh(new RoundedBoxGeometry(s, s, s, 4, s * 0.08), new THREE.MeshStandardMaterial({ color: COLORS[p.color] ?? 0xd9423a, roughness: 0.58, map: woodGrain() || null, bumpMap: woodGrain() || null, bumpScale: 0.6 }));
   m.position.y = s / 2; m.castShadow = true; m.receiveShadow = true;
   root.add(m);
   Object.assign(root.userData, {

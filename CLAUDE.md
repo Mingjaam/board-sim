@@ -154,6 +154,11 @@ node tools/lab.mjs time <보드> <셸 명령>        # 명령 하나의 실행 �
 - 로그인 메모는 끌어서 옮긴다(위치는 브라우저 localStorage `lab.memo`).
 - 모든 모델에 자동으로 걸리는 실사 처리(`web/js/batch.js`): ① 텍스처 없는 `BoxGeometry` 는 병합 때 모서리가 둥근 상자로 바뀐다(`softened`, 최소 변 1.8mm 이상만; 집기·호버는 원래 상자 사용) ② 모든 표준 재질에 위치 기반 미세 결·광택 얼룩 셰이더가 붙는다(`surfaced`, 프로그램 캐시 키 `lab-surface`). 새 모델은 평범한 상자·표준 재질로 만들면 이 처리를 그대로 받는다. 직접 `onBeforeCompile` 을 쓰는 재질과 InstancedMesh 는 제외.
 
+- 모델 부품 도구는 `web/models/detail.js` 다(2026-12-22): `Kit` 이 형상을 재질별로 모아 부품당 재질 하나에 메시 하나로 만든다. 나사·포트·칩·인쇄 등 공용 부품도 여기에 있다. 재질 수가 곧 드로우콜이니 새 재질을 아낀다.
+- 병합한 형상은 같은 꼭짓점을 인덱스로 공유한다(`batch.js` 의 `indexed`). 새 모델은 삼각형이 이전의 2배지만 GPU 가 처리하는 꼭짓점 수는 이전과 같아 프레임이 유지된다. 이 처리를 빼면 가까운 화면이 눈에 띄게 느려진다. 삼각형 순서는 바꾸지 않는다(그림자 범위 `shadowVerts` 가 순서에 기댄다).
+- 6 mm 미만 조각은 그림자를 만들지 않는다(`shadowOnly`, `shadowIslands`, 재질 단위는 `noShadow`). 병합 뒤에도 유지된다(`batch.js` 의 `byShadow`).
+- 물체를 놓는 동안 로딩 화면 뒤에서는 250ms 마다 한 번만 화면을 그린다(`bench._apply`). 줄이면 물체마다 한 프레임씩 기다려 로딩이 크게 느려진다.
+
 ## Unity 판 (2026-12-21)
 
 - `unity/` 는 웹 판과 같은 서버에 접속하는 Windows 앱(Unity 6000.7.1f1, URP)이다. 웹 판은 그대로 두고 화면만 하나 더 있는 것이라 서버 쪽 코드는 공유한다. 실행 파일은 `unity/Build/BoardLab.exe` (`start-unity.bat`). 자세한 구조와 명령은 `unity/README.md`.

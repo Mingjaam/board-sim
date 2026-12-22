@@ -1,6 +1,8 @@
 // USB Wi-Fi dongle with a hinged external antenna (TP-Link Archer T2U Plus class). Self-plug convention like usb_drive.js.
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+import { usbAMetal as usbAShell } from './plugs.js';
+import { Kit, cbox, extrude, slab, latheZ, lathe, rrect, hole, frame, decal } from './detail.js';
 
 const mm = 1e-3;
 const _mats = {};
@@ -54,26 +56,9 @@ function labelTop(w, d, tex, fallback, x, y, z) {
 // mating plane at z = 0, 12.0 x 4.5 mm shell reaching 11.75 mm into the port (-Z), hollow side up (+Y).
 const USB_A_INSERT = 11.75 * mm;
 function usbAMetal(tongueColor = 0xe9e9e6) {
-  const depth = USB_A_INSERT, back = 0.8 * mm, t = 0.3 * mm, W = 12 * mm, H = 4.5 * mm;
-  const nickel = std('nickel', 0xb4b9c0, 0.36, 1, { side: THREE.DoubleSide });
-  const gold = std('gold', 0xdaa520, 0.3, 1);
-  const dark = std('dark', 0x050506, 0.9);
-  const shape = new THREE.Shape([[-W / 2, -H / 2], [W / 2, -H / 2], [W / 2, H / 2], [-W / 2, H / 2]].map(([x, y]) => new THREE.Vector2(x, y)));
-  const a = W / 2 - t, b = H / 2 - t;
-  shape.holes.push(new THREE.Path([[-a, b], [a, b], [a, -b], [-a, -b]].map(([x, y]) => new THREE.Vector2(x, y))));
-  const geo = new THREE.ExtrudeGeometry(shape, { depth: depth + back, bevelEnabled: false });
-  geo.translate(0, 0, -depth);
   const g = part('usb-a-plug', 'USB Type-A 플러그',
     '보드의 USB 포트에 직접 꽂는 금속 커넥터입니다. 접점 4개로 5V 전원과 데이터(D+/D−)를 주고받습니다.');
-  g.add(sh(new THREE.Mesh(geo, nickel)));
-  g.add(box(11.2 * mm, 1.85 * mm, depth - 0.6 * mm, std('tongue' + tongueColor, tongueColor, 0.5), 0, -0.98 * mm, -(depth - 0.6 * mm) / 2));
-  for (const [x, l] of [[-3.5, 7.4], [-1.0, 6.4], [1.0, 6.4], [3.5, 7.4]]) {
-    g.add(box(1.0 * mm, 0.06 * mm, l * mm, gold, x * mm, -0.03 * mm, -depth + 1.2 * mm + (l * mm) / 2));
-  }
-  for (const sy of [1, -1]) for (const sx of [1, -1]) {
-    g.add(box(2.5 * mm, 0.04 * mm, 2.0 * mm, dark, sx * 2.9 * mm, sy * 2.26 * mm, -depth + 5.2 * mm));
-  }
-  g.add(box(11.4 * mm, 3.9 * mm, 0.4 * mm, dark, 0, 0, back - 0.3 * mm));
+  usbAShell(g, USB_A_INSERT, 0.8 * mm, std('tongue' + tongueColor, tongueColor, 0.5));
   return g;
 }
 function finishSelfPlug(g, type, title, desc) {
@@ -98,9 +83,16 @@ export function build() {
 
   const body = part('wifi-body', '무선랜 어댑터 본체',
     'Wi-Fi 칩셋(802.11ac, 2.4/5 GHz)과 RF 프런트엔드가 들어 있습니다. 꽂으면 VM에 wlan0 무선 인터페이스가 생깁니다.');
-  body.add(rbox(W, H, L, 2.4 * mm, black, 0, 0, z0 + L / 2));
+  {
+    const k = new Kit(), seam = std('seam', 0x050506, 0.9), satin = std('satin', 0x23252a, 0.35, 0.2);
+    for (const s of [-1, 1]) k.add(black, slab(rrect(W, L, 2.6 * mm), H / 2 - 0.12 * mm, 0.9 * mm, 6, s > 0 ? 0.12 * mm : -H / 2), 0, 0, z0 + L / 2);     // two shells and a parting line
+    k.add(seam, slab(rrect(W - 0.7 * mm, L - 0.7 * mm, 2.3 * mm), 0.4 * mm, 0, 6, -0.2 * mm), 0, 0, z0 + L / 2);
+    k.add(satin, slab(rrect(W - 3 * mm, L - 4 * mm, 1.8 * mm), 0.12 * mm, 0.05 * mm, 6, H / 2 - 0.1 * mm), 0, 0, z0 + L / 2);
+    for (const s of [-1, 1]) for (let i = 0; i < 6; i++) k.add(seam, cbox(0.3 * mm, 0.7 * mm, 5 * mm, 0.1 * mm), s * W / 2, (i - 2.5) * 1.1 * mm + (Math.abs(i - 2.5) < 1 ? Math.sign(i - 2.5) * 0.3 * mm : 0), z0 + 9 * mm);
+    k.into(body);
+  }
   const tex = canvasTex(256, 384, (c, w, h) => {
-    c.fillStyle = '#17181b'; c.fillRect(0, 0, w, h);
+    c.fillStyle = '#23252a'; c.fillRect(0, 0, w, h);
     c.save(); c.translate(w / 2, h / 2); c.rotate(-Math.PI / 2);
     c.fillStyle = '#d7dbe0'; c.textAlign = 'center';
     c.font = 'bold 58px Arial'; c.fillText('AC600', 0, -8);
@@ -109,7 +101,7 @@ export function build() {
     for (let i = 1; i <= 3; i++) { c.beginPath(); c.arc(0, -64, i * 12, Math.PI * 1.25, Math.PI * 1.75); c.stroke(); }
     c.restore();
   });
-  body.add(labelTop(13 * mm, 22 * mm, tex, 0x17181b, 0, H / 2 + 0.02 * mm, z0 + 14 * mm));
+  body.add(labelTop(13 * mm, 22 * mm, tex, 0x17181b, 0, H / 2 + 0.04 * mm, z0 + 13.5 * mm));
   g.add(body);
 
   const ledMat = new THREE.MeshStandardMaterial({ color: 0x0c2414, emissive: 0x30ff70, emissiveIntensity: 0.2, roughness: 0.4 });
@@ -131,12 +123,11 @@ export function build() {
   ant.add(knuckle);
   ant.add(box(8.6 * mm, 8 * mm, 5 * mm, rubber, 0, 0, zH - 4.2 * mm));
   const antLen = 105 * mm;
-  const pole = sh(new THREE.Mesh(new THREE.CylinderGeometry(3.4 * mm, 4.4 * mm, antLen, 20), rubber));
-  pole.position.set(0, 3 * mm + antLen / 2, zH);
+  // tapered whip with a collar at the root and a rounded tip, one turned piece
+  const pole = sh(new THREE.Mesh(lathe([[0, 0], [4.4, 0], [4.6, 1], [4.6, 7], [4.1, 8.2], [4.3, 9.4], [4.3, 11], [4.1, 12], [3.4, 105], [3.2, 106.6], [2.3, 107.9], [0, 108.4]].map(q => q.map(v => v * mm)), 24), rubber));
+  pole.position.set(0, 3 * mm, zH);
   ant.add(pole);
-  const tip = sh(new THREE.Mesh(new THREE.SphereGeometry(3.4 * mm, 16, 8, 0, Math.PI * 2, 0, Math.PI / 2), rubber));
-  tip.position.set(0, 3 * mm + antLen, zH);
-  ant.add(tip);
+  for (const s of [-1, 1]) { const pin = sh(new THREE.Mesh(new THREE.CylinderGeometry(1.7 * mm, 1.7 * mm, 0.3 * mm, 18), std('pivot', 0x33363b, 0.4))); pin.rotation.z = Math.PI / 2; pin.position.set(s * 4.8 * mm, 0, zH); ant.add(pin); }
   g.add(ant);
 
   g.userData.led = led;

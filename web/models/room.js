@@ -4,6 +4,7 @@
 // the lab sits on them.
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+import * as X from './detail.js';
 
 export const DESK = { thickness: 0.035, height: 0.74 };
 /** Desk tops as rectangles in the XZ plane (metres). */
@@ -167,15 +168,29 @@ export function buildRoom() {
     polygonOffset: true, polygonOffsetFactor: 2, polygonOffsetUnits: 4,
   });
   const metal = M(0x26292d, 0.42, { metalness: 0.75 });
+  const foot = M(0x101113, 0.9), bolt = X.noShadow(M(0xb9bec4, 0.35, { metalness: 0.9 }));
   for (const d of DESKS) {
     const w = d.maxX - d.minX, dp = d.maxZ - d.minZ, cx = (d.minX + d.maxX) / 2, cz = (d.minZ + d.maxZ) / 2;
     // Tops cast shadows too: otherwise things on the desk would shadow the floor straight through it.
     const top = rbox(w, T, dp, wood, 0.005); top.position.set(cx, -T / 2, cz); room.add(top);
+    // Steel underframe: legs with levelling feet and top plates, rails between them, a stretcher along the back.
+    const k = new X.Kit(), lx = w / 2 - 0.07, lz = dp / 2 - 0.07, y1 = -T, h = H - T;
     for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
-      const leg = rbox(0.05, H - T, 0.05, metal, 0.008);
-      leg.position.set(cx + sx * (w / 2 - 0.07), -T - (H - T) / 2, cz + sz * (dp / 2 - 0.07));
-      room.add(leg);
+      const x = cx + sx * lx, z = cz + sz * lz;
+      k.add(metal, X.slab(X.rrect(0.05, 0.05, 0.006), h - 0.016, 0.0012, 3, -H + 0.016), x, 0, z);
+      k.add(foot, X.lathe([[0, 0], [0.02, 0], [0.021, 0.003], [0.019, 0.008], [0.008, 0.01], [0.006, 0.018]], 20), x, -H, z);
+      k.add(metal, X.slab(X.rrect(0.11, 0.11, 0.012), 0.004, 0.0006, 3, y1 - 0.004), x - sx * 0.02, 0, z - sz * 0.02);
+      for (const [a, b] of [[-1, 1], [1, -1], [-1, -1]]) X.screw(k.at(X.frame([x - sx * 0.02 + a * sx * 0.043, y1 - 0.004, z - sz * 0.02 + b * sz * 0.043], [0, -1, 0], [0, 0, 1])), bolt, foot, 0.0045, 0.002, 'ph', 0, 0, 0, a + b); k.at();
     }
+    for (const sz of [-1, 1]) k.add(metal, X.cbox(w - 0.19, 0.04, 0.025, 0.002), cx, y1 - 0.024, cz + sz * lz);
+    for (const sx of [-1, 1]) k.add(metal, X.cbox(0.025, 0.04, dp - 0.19, 0.002), cx + sx * lx, y1 - 0.024, cz);
+    if (d.id === 'main') {                                    // wire tray hanging under the rear edge
+      const tz = d.minZ + 0.2, tw = w - 0.7, ty = y1 - 0.13;
+      for (let i = 0; i <= 5; i++) { const a = i / 5; k.add(metal, new THREE.CylinderGeometry(0.0022, 0.0022, tw, 6), cx, ty, tz - 0.06 + a * 0.12, 0, 0, Math.PI / 2); }
+      for (const [y, z] of [[0.035, -0.06], [0.07, -0.06], [0.035, 0.06], [0.07, 0.06]]) k.add(metal, new THREE.CylinderGeometry(0.0022, 0.0022, tw, 6), cx, ty + y, tz + z, 0, 0, Math.PI / 2);
+      for (let i = 0; i <= 12; i++) { const x = cx - tw / 2 + tw * i / 12, V = (y, z) => new THREE.Vector3(x, y, z); k.add(metal, X.wire(i % 4 ? [V(ty + 0.07, tz - 0.06), V(ty, tz - 0.06), V(ty, tz + 0.06), V(ty + 0.07, tz + 0.06)] : [V(y1, tz - 0.06), V(ty, tz - 0.06), V(ty, tz + 0.06), V(y1, tz + 0.06)], 0.0022, 12, 5)); }
+    }
+    k.into(room);
   }
   const m0 = DESKS[0];
   // Work mat: woven cloth with rounded corners and a stitched border.
@@ -216,9 +231,19 @@ export function buildRoom() {
   wall(Z1 - Z0, X0, (Z0 + Z1) / 2, Math.PI / 2);
   wall(Z1 - Z0, X1, (Z0 + Z1) / 2, -Math.PI / 2);
   const skirt = M(0xf6f1e8, 0.7);
-  const sk1 = box(X1 - X0, 0.09, 0.015, skirt); sk1.position.set((X0 + X1) / 2, FLOOR + 0.045, Z0 + 0.008); room.add(sk1);
-  const sk2 = box(0.015, 0.09, Z1 - Z0, skirt); sk2.position.set(X1 - 0.008, FLOOR + 0.045, (Z0 + Z1) / 2); room.add(sk2);
-  const sk3 = sk2.clone(); sk3.position.x = X0 + 0.008; room.add(sk3);
+  {
+    // Skirting with a moulded top edge, run along three walls; the profile is (away from the wall, up).
+    const prof = L => { const p = new THREE.Shape([[0, 0], [0.016, 0], [0.016, 0.066], [0.013, 0.07], [0.013, 0.076], [0.008, 0.086], [0.005, 0.09], [0, 0.09]].map(a => new THREE.Vector2(...a))); return X.extrude(p, L, 0, 1); }, k = new X.Kit();
+    const run = (x, z, dir, L) => k.at(X.frame([x, FLOOR, z], dir, [0, 1, 0])).add(skirt, prof(L));
+    run(X1, Z0, [-1, 0, 0], X1 - X0); k.at(new THREE.Matrix4().makeBasis(new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, 0, 1)).setPosition(X0, FLOOR, Z0)).add(skirt, prof(Z1 - Z0));
+    run(X1, Z1, [0, 0, -1], Z1 - Z0);
+    // Wall sockets and a light switch: plate, recessed wells with contacts, rocker.
+    const plate = X.noShadow(M(0xf7f5f0, 0.4)), dark = X.noShadow(M(0x1c1c1e, 0.8));
+    const socket = (x, y, z, n) => { k.at(X.frame([x, y, z], z === Z0 ? [0, 0, 1] : [x < 0 ? 1 : -1, 0, 0], [0, 1, 0])); const s = X.rrect(0.075 * n + 0.008, 0.086, 0.006); for (let i = 0; i < n; i++) s.holes.push(X.circle(0.0205, (i - (n - 1) / 2) * 0.075)); k.add(plate, X.extrude(s, 0.009, 0.0015, 12)); for (let i = 0; i < n; i++) { const u = (i - (n - 1) / 2) * 0.075; k.add(plate, new THREE.CircleGeometry(0.0206, 28), u, 0, 0.0004); for (const q of [-1, 1]) { k.add(dark, new THREE.CircleGeometry(0.0026, 14), u + q * 0.0095, 0, 0.0006); k.add(bolt, X.cbox(0.004, 0.003, 0.006, 0.0005), u, q * 0.0192, 0.004); } } };
+    socket(-0.75, FLOOR + 0.3, Z0, 2); socket(1.45, FLOOR + 0.3, Z0, 2); socket(X1, FLOOR + 0.3, 2.2, 2); socket(X0, FLOOR + 0.3, 2.75, 1);
+    k.at(X.frame([X0, FLOOR + 1.2, 3.2], [1, 0, 0], [0, 1, 0])).add(plate, X.extrude(X.rrect(0.072, 0.12, 0.006), 0.008, 0.0015, 3)); for (const q of [-1, 1]) k.add(plate, X.cbox(0.026, 0.05, 0.007, 0.0015), q * 0.0145, 0, 0.0085, q * 0.06);
+    k.into(room);
+  }
 
   // Rug in front of the desks.
   const rug = new THREE.Mesh(new THREE.PlaneGeometry(2.6, 1.7), new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1, ...photo('rug') }));
@@ -243,6 +268,7 @@ export function buildRoom() {
   glass.position.z = -0.09; win.add(glass);
   // Architrave around the opening on the room side, and the sill.
   for (const [w, h, x, y] of [[WW + 0.16, 0.07, 0, WH / 2 + 0.035], [0.07, WH + 0.02, -WW / 2 - 0.035, 0], [0.07, WH + 0.02, WW / 2 + 0.035, 0]]) { const b = rbox(w, h, 0.022, frame, 0.005); b.position.set(x, y, 0.011); b.castShadow = false; win.add(b); }
+  { const k = new X.Kit(); k.add(bolt, X.cbox(0.05, 0.016, 0.012, 0.003), 0, 0.08, -0.062); k.add(bolt, X.cbox(0.012, 0.012, 0.03, 0.003), 0.012, 0.09, -0.05); k.into(win); }
   const sill = rbox(WW + 0.22, 0.03, 0.17, frame, 0.008); sill.position.set(0, -WH / 2 - 0.015, 0.045); win.add(sill);
   // Curtains: cloth hanging in folds from rings on a rod, drawn to the sides.
   const cloth = new THREE.MeshStandardMaterial({ color: 0xf2e6da, roughness: 0.95, side: THREE.DoubleSide, ...photo('linen', [2.2, 5], { bump: 5 }), normalScale: new THREE.Vector2(0.5, 0.5) });
@@ -266,11 +292,22 @@ export function buildRoom() {
   const shelf = new THREE.Group(); shelf.position.set(0.55, 0.78, Z0 + 0.11);
   const board = rbox(1.5, 0.03, 0.2, wood, 0.004); shelf.add(board);
   const covers = [0x2f4a63, 0x8a4a55, 0xc9ab72, 0x55766b, 0x6e4a3f, 0x26394a, 0xa8694f, 0x5a5478];
+  const pages = X.noShadow(M(0xefe6d2, 0.95)), gilt = X.noShadow(M(0xd8c79a, 0.5, { metalness: 0.4 }));
   let bx = -0.68;
   for (let i = 0; i < 13; i++) {
     const w = 0.022 + (i * 7 % 5) * 0.006, h = 0.17 + (i * 5 % 4) * 0.02;
-    const book = rbox(w, h, 0.14, M(covers[i % covers.length], 0.8), 0.003); book.position.set(bx + w / 2, 0.015 + h / 2, 0); if (i === 12) book.rotation.z = -0.22;
-    const title = box(w + 0.0006, 0.018, 0.1405, M(0xd8c79a, 0.5, { metalness: 0.4 })); title.position.set(0, h * 0.22, 0); title.castShadow = false; book.add(title);
+    const book = new THREE.Group(); book.position.set(bx + w / 2, 0.015 + h / 2, 0); if (i === 12) book.rotation.z = -0.22;
+    {
+      // Case binding: two boards and a rounded spine around a block of pages that sits back from the edges.
+      const k = new X.Kit(), cover = M(covers[i % covers.length], 0.8), b = 0.0022, sp = new THREE.Shape();
+      sp.moveTo(-w / 2, 0); sp.quadraticCurveTo(0, 0.008, w / 2, 0); sp.lineTo(w / 2, -0.002); sp.quadraticCurveTo(0, 0.0055, -w / 2, -0.002);
+      for (const q of [-1, 1]) k.add(cover, X.cbox(b, h, 0.138, 0.0006), q * (w / 2 - b / 2), 0, -0.002);
+      k.at(new THREE.Matrix4().makeBasis(new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 0, 1), new THREE.Vector3(0, -1, 0)).setPosition(0, h / 2, 0.067)).add(cover, X.extrude(sp, h, 0, 8));
+      k.at().add(pages, X.box(w - 2 * b, h - 0.008, 0.13), 0, 0, -0.003);
+      const band = (y, t) => k.at(new THREE.Matrix4().makeBasis(new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 0, 1), new THREE.Vector3(0, -1, 0)).setPosition(0, y + t / 2, 0.0673)).add(gilt, X.extrude(sp, t, 0, 8));
+      band(h * 0.24, 0.016); band(h * 0.24 + 0.014, 0.0015); band(h * 0.24 - 0.014, 0.0015); if (i % 2) band(-h * 0.36, 0.006);
+      k.into(book);
+    }
     shelf.add(book); bx += w + 0.003;
   }
   const pot = (x, y, z, s = 1) => {
@@ -280,13 +317,14 @@ export function buildRoom() {
     const clay = M(0xc27f58, 0.82);
     const p = new THREE.Mesh(new THREE.LatheGeometry(prof, 40), clay); p.castShadow = true; p.receiveShadow = true; g.add(p);
     const saucer = new THREE.Mesh(new THREE.LatheGeometry([[0, 0], [0.058, 0], [0.066, 0.012], [0.062, 0.012], [0.055, 0.004], [0, 0.004]].map(([r, y]) => new THREE.Vector2(r * s, y * s)), 40), clay); saucer.castShadow = true; g.add(saucer);
+    { const k = new X.Kit(), peb = [M(0x5a4433, 1), M(0x8d8072, 0.95)]; for (let i = 0; i < 34; i++) { const a = i * 2.4, d = Math.sqrt((i + 0.5) / 34) * 0.045 * s; k.add(peb[i % 2], new THREE.DodecahedronGeometry((0.0025 + (i % 5) * 0.0006) * s, 0), Math.cos(a) * d, 0.0868 * s, Math.sin(a) * d, i, i * 2, 0); } k.into(g); }
     const soil = new THREE.Mesh(new THREE.CircleGeometry(0.05 * s, 20), M(0x3b2a1e, 1)); soil.rotation.x = -Math.PI / 2; soil.position.y = 0.086 * s; g.add(soil);
     // Leaves: long blades that rise from the pot and arch outward, each a little different.
     const R = rng(Math.round(x * 100 + s * 7));
     const leaves = [M(0x3f7a4a, 0.6, { side: THREE.DoubleSide }), M(0x55914f, 0.6, { side: THREE.DoubleSide }), M(0x2f6a43, 0.65, { side: THREE.DoubleSide })];
-    for (let i = 0; i < 16; i++) {
-      const len = (0.14 + R() * 0.12) * s, wid = (0.022 + R() * 0.014) * s, lean = 0.25 + R() * 0.9;
-      const geo = new THREE.PlaneGeometry(wid, len, 4, 10), p = geo.attributes.position;
+    for (let i = 0; i < 24; i++) {
+      const len = (0.14 + R() * 0.12) * s, wid = (0.02 + R() * 0.014) * s, lean = i < 8 ? 0.15 + R() * 0.35 : 0.6 + R() * 0.95;
+      const geo = new THREE.PlaneGeometry(wid, len, 4, 14), p = geo.attributes.position;
       for (let k = 0; k < p.count; k++) {
         const t = p.getY(k) / len + 0.5, across = p.getX(k) / wid;                       // 0 at the stem .. 1 at the tip
         const taper = Math.sin(Math.PI * Math.min(1, t * 0.85 + 0.15)) ** 0.7;
@@ -299,7 +337,16 @@ export function buildRoom() {
     return g;
   };
   shelf.add(pot(0.52, 0.015, 0));
-  for (const x of [-0.6, 0.6]) { const br = box(0.02, 0.14, 0.16, metal); br.position.set(x, -0.085, -0.01); shelf.add(br); }
+  {
+    // Pressed-steel brackets: wall leg, shelf leg and a curved brace, screwed on.
+    const k = new X.Kit(), V = (y, z) => new THREE.Vector3(0, y, z);
+    for (const x of [-0.6, 0.6]) {
+      k.at(new THREE.Matrix4().setPosition(x, 0, 0)); k.add(metal, X.cbox(0.022, 0.15, 0.004, 0.001), 0, -0.09, -0.107); k.add(metal, X.cbox(0.022, 0.004, 0.17, 0.001), 0, -0.017, -0.024);
+      k.add(metal, X.wire([V(-0.15, -0.105), V(-0.12, -0.06), V(-0.06, 0.01), V(-0.019, 0.045)], 0.004, 16, 8));
+      for (const y of [-0.045, -0.14]) X.screw(k.at(X.frame([x, y, -0.105], [0, 0, 1], [0, 1, 0])), bolt, foot, 0.0042, 0.002, 'ph', 0, 0, 0, y * 30);
+    }
+    k.into(shelf);
+  }
   room.add(shelf);
 
   // ---- framed prints (right wall, above the side desk) -----------------------
@@ -319,6 +366,7 @@ export function buildRoom() {
 
   // ---- floor lamp (left) and a big plant (right corner) -----------------------
   const lamp = new THREE.Group(); lamp.position.set(-2.85, FLOOR, 2.35);
+  const plasticL = M(0x1a1b1e, 0.6);
   const brass = M(0xb08d57, 0.32, { metalness: 0.9 });
   const base = new THREE.Mesh(new THREE.LatheGeometry([[0, 0], [0.17, 0], [0.172, 0.01], [0.15, 0.024], [0.03, 0.03], [0.014, 0.05], [0, 0.05]].map(([r, y]) => new THREE.Vector2(r, y)), 48), metal); base.castShadow = true;
   const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.011, 0.011, 1.5, 20), brass); pole.position.y = 0.78; pole.castShadow = true;
@@ -329,6 +377,15 @@ export function buildRoom() {
   for (const y of [1.45, 1.75]) { const hoop = new THREE.Mesh(new THREE.TorusGeometry(y < 1.5 ? 0.22 : 0.15, 0.003, 6, 48), brass); hoop.rotation.x = Math.PI / 2; hoop.position.y = y; lamp.add(hoop); }
   const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.035, 16, 12), new THREE.MeshBasicMaterial({ color: 0xfff0d0 })); bulb.material.color.multiplyScalar(2.5); bulb.position.y = 1.56; lamp.add(bulb);
   lamp.add(base, pole, shade);
+  {
+    const k = new X.Kit(), V = (...a) => new THREE.Vector3(...a);
+    k.add(brass, X.lathe([[0.011, 1.5], [0.02, 1.502], [0.02, 1.508], [0.016, 1.512], [0.016, 1.53], [0.012, 1.535]], 24)); k.add(brass, X.lathe([[0.013, 0.05], [0.02, 0.053], [0.018, 0.062], [0.012, 0.068]], 24)); k.add(brass, X.lathe([[0.0112, 0.79], [0.0135, 0.792], [0.0135, 0.806], [0.0112, 0.808]], 20));
+    for (let i = 0; i < 3; i++) { const a = i / 3 * Math.PI * 2, c = Math.cos(a), n = Math.sin(a); k.add(brass, X.wire([V(c * 0.014, 1.53, n * 0.014), V(c * 0.08, 1.62, n * 0.08), V(c * 0.15, 1.748, n * 0.15)], 0.0018, 14, 6)); }
+    k.add(plasticL, X.wire([V(0.05, 0.02, 0.1), V(0.02, 0.004, 0.24), V(-0.1, 0.004, 0.34), V(-0.24, 0.004, 0.37), V(-0.325, 0.03, 0.39), V(-0.335, 0.2, 0.4), V(-0.318, 0.3, 0.4)], 0.003, 50, 7));   // flex to the wall socket
+    k.add(plasticL, X.lathe([[0, 0], [0.021, 0], [0.021, 0.012], [0.017, 0.022], [0.006, 0.026], [0, 0.026]], 24), -0.342, 0.3, 0.4, 0, 0, -Math.PI / 2);
+    k.add(plasticL, X.cbox(0.03, 0.018, 0.075, 0.005), -0.1, 0.009, 0.34, 0, 1.2); k.add(brass, X.cbox(0.012, 0.004, 0.02, 0.001), -0.1, 0.0195, 0.34, 0, 1.2);
+    k.into(lamp);
+  }
   const glow = new THREE.PointLight(0xffc27a, 2.2, 5, 1.6); glow.position.y = 1.55; lamp.add(glow);
   room.add(lamp);
   room.add(pot(2.6, FLOOR, 3.0, 4.2));
@@ -366,8 +423,10 @@ export function buildRoom() {
   // Pliers: two crossing steel halves with dipped grips.
   for (const s2 of [-1, 1]) {
     const g = new THREE.Group();
-    const jaw = rbox(0.012, 0.07, 0.007, steel, 0.002); jaw.position.y = 0.045; g.add(jaw);
-    const grip = rbox(0.016, 0.12, 0.011, M(0x23262b, 0.7), 0.005); grip.position.set(s2 * 0.004, -0.06, 0); g.add(grip);
+    const k = new X.Kit(), jaw = X.poly([[-0.0005, 0.004], [0.009, 0.006], [0.0105, 0.018], [0.0075, 0.045], [0.0035, 0.076], [-0.0005, 0.078]].map(([x, y]) => [x * s2, y]));
+    k.add(steel, X.extrude(jaw, 0.008, 0.0008, 1, -0.004)); for (let i = 0; i < 9; i++) k.add(M(0x33363b, 0.6), X.box(0.0008, 0.0012, 0.0082), s2 * 0.0002, 0.042 + i * 0.0036, 0);
+    k.add(steel, X.lathe([[0, -0.003], [0.0125, -0.003], [0.0125, 0.003], [0, 0.003]], 24), 0, 0.006, 0, Math.PI / 2);
+    k.add(M(0xb7322b, 0.6), X.wire([new THREE.Vector3(s2 * -0.004, -0.008, 0), new THREE.Vector3(s2 * -0.013, -0.045, 0), new THREE.Vector3(s2 * -0.012, -0.09, 0), new THREE.Vector3(s2 * -0.005, -0.122, 0)], 0.0055, 20, 10)); k.into(g);
     put(g, -0.06, 0.02, 0.016 + (s2 > 0 ? 0.006 : 0), s2 * 0.1);
   }
   const pivot = new THREE.Mesh(new THREE.CylinderGeometry(0.006, 0.006, 0.016, 14), steel); pivot.rotation.x = Math.PI / 2; put(pivot, -0.06, 0.035, 0.02); hook(-0.06, 0.075);
@@ -397,11 +456,17 @@ export function buildRoom() {
 
   // ---- wall clock (left wall) ------------------------------------------------
   const clock = new THREE.Group(); clock.position.set(X0 + 0.02, 0.95, 0.6); clock.rotation.y = Math.PI / 2;
-  const face = new THREE.Mesh(new THREE.CircleGeometry(0.16, 40), new THREE.MeshStandardMaterial({ roughness: 0.8, map: canvasTexture(256, 256, (g, w) => {
-    g.fillStyle = '#f7f3ea'; g.fillRect(0, 0, w, w); g.strokeStyle = '#2a2a2a'; g.lineWidth = 5;
-    for (let i = 0; i < 12; i++) { const a = i / 12 * Math.PI * 2; g.beginPath(); g.moveTo(128 + Math.cos(a) * 100, 128 + Math.sin(a) * 100); g.lineTo(128 + Math.cos(a) * 114, 128 + Math.sin(a) * 114); g.stroke(); }
-    g.lineWidth = 7; g.beginPath(); g.moveTo(128, 128); g.lineTo(128 + 52, 128 - 30); g.stroke(); g.lineWidth = 4; g.beginPath(); g.moveTo(128, 128); g.lineTo(128 - 20, 128 - 88); g.stroke();
+  const face = new THREE.Mesh(new THREE.CircleGeometry(0.16, 56), new THREE.MeshStandardMaterial({ roughness: 0.8, map: canvasTexture(768, 768, (g, w) => {
+    g.scale(3, 3); g.fillStyle = '#f7f3ea'; g.fillRect(0, 0, 256, 256); g.fillStyle = g.strokeStyle = '#2a2a2a'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.font = '600 24px Georgia, serif';
+    for (let i = 0; i < 60; i++) { const a = i / 60 * Math.PI * 2, r = i % 5 ? 117 : 112; g.lineWidth = i % 5 ? 1.2 : 3.2; g.beginPath(); g.moveTo(128 + Math.cos(a) * r, 128 + Math.sin(a) * r); g.lineTo(128 + Math.cos(a) * 121, 128 + Math.sin(a) * 121); g.stroke(); }
+    for (let i = 1; i <= 12; i++) { const a = i / 12 * Math.PI * 2 - Math.PI / 2; g.fillText(String(i), 128 + Math.cos(a) * 94, 129 + Math.sin(a) * 94); }
+    g.font = '9px Georgia, serif'; g.fillText('BOARD LAB', 128, 82); g.fillText('QUARTZ', 128, 176);
   }) }));
+  {
+    const k = new X.Kit(), ink = M(0x17181a, 0.4), red = M(0xb3261e, 0.45), hand = (L, w, a, z, mat) => k.at(new THREE.Matrix4().makeRotationZ(-a).setPosition(0, 0, z)).add(mat, X.extrude(X.poly([[-w * 0.6, -L * 0.18], [w * 0.6, -L * 0.18], [w, 0], [w * 0.35, L], [-w * 0.35, L], [-w, 0]]), 0.0012, 0.0002, 1));
+    hand(0.072, 0.0052, 10.17 / 12 * Math.PI * 2, 0.0128, ink); hand(0.112, 0.004, 10 / 60 * Math.PI * 2, 0.0145, ink); hand(0.122, 0.0011, 37 / 60 * Math.PI * 2, 0.0162, red);
+    k.at().add(red, X.lathe([[0, 0], [0.005, 0], [0.005, 0.004], [0, 0.0045]], 18), 0, 0, 0.0145, Math.PI / 2); k.into(clock);
+  }
   face.position.z = 0.012;
   const rim = new THREE.Mesh(new THREE.CylinderGeometry(0.175, 0.175, 0.02, 40), M(0x3a2c22, 0.6)); rim.rotation.x = Math.PI / 2;
   const lens = new THREE.Mesh(new THREE.CircleGeometry(0.165, 40), glassMat); lens.position.z = 0.02;
@@ -411,6 +476,7 @@ export function buildRoom() {
   // ---- office chair in front of the main desk --------------------------------
   const chair = new THREE.Group(); chair.position.set(-0.15, FLOOR, 1.25); chair.rotation.y = 0.35;
   const fabric = M(0x39424e, 0.95, { normalMap: normalMap(128, 128, weave('#808080', 9), 2, [10, 10]) }), plastic = M(0x1b1d21, 0.6);
+  const piping = X.noShadow(M(0x222831, 0.8));
   const chrome = M(0xd5d8dc, 0.18, { metalness: 1 });
   // Upholstered seat with a waterfall front edge, and a backrest curved to the sitter's back.
   const shape = (w, h, d, r, bend) => { const g = new RoundedBoxGeometry(w, h, d, 6, r), p = g.attributes.position; for (let i = 0; i < p.count; i++) bend(p, i); g.computeVertexNormals(); const m = new THREE.Mesh(g, fabric); m.castShadow = true; m.receiveShadow = true; return m; };
@@ -419,22 +485,40 @@ export function buildRoom() {
   const pan = rbox(0.4, 0.03, 0.38, plastic, 0.012); pan.position.y = 0.42; chair.add(pan);
   const backrest = shape(0.46, 0.6, 0.06, 0.03, (p, i) => { const x = p.getX(i) / 0.23, y = p.getY(i) / 0.3; p.setZ(i, p.getZ(i) - 0.045 * x * x + 0.02 * Math.cos(y * 1.6) * (p.getZ(i) < 0 ? 1 : 0.4)); p.setX(i, p.getX(i) * (1 - 0.08 * Math.max(0, y))); });
   backrest.position.set(0, 0.86, 0.25); backrest.rotation.x = 0.12; chair.add(backrest);
+  {
+    const k = new X.Kit(), V = (...a) => new THREE.Vector3(...a);
+    // Piped seams around the seat and the backrest.
+    const loop = (pts, r, seg) => new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts, true, 'centripetal'), seg, r, 6);
+    const seatPts = [], backPts = [], sup = (a, e) => Math.sign(Math.cos(a)) * Math.abs(Math.cos(a)) ** e, sur = (a, e) => Math.sign(Math.sin(a)) * Math.abs(Math.sin(a)) ** e;
+    for (let i = 0; i < 40; i++) { const a = i / 40 * Math.PI * 2, x = sup(a, 0.34), z = sur(a, 0.34); seatPts.push(V(x * 0.2505, 0.47 - 0.012 * x * x + (z < -0.4 ? -0.03 * (z + 0.4) ** 2 / 0.36 : 0) + 0.004, z * 0.2405)); }
+    for (let i = 0; i < 40; i++) { const a = i / 40 * Math.PI * 2, x = sup(a, 0.34), y = sur(a, 0.34); backPts.push(V(x * 0.2305 * (1 - 0.08 * Math.max(0, y)), y * 0.3005, -0.045 * x * x + 0.012 * Math.cos(y * 1.6))); }
+    k.add(piping, loop(seatPts, 0.0032, 120)); k.at(new THREE.Matrix4().makeRotationX(0.12).setPosition(0, 0.86, 0.25)).add(piping, loop(backPts, 0.0032, 120));
+    // Hard shell behind the cushion with a bolted boss for the spine.
+    k.add(plastic, X.extrude(X.rrect(0.15, 0.2, 0.03), 0.016, 0.005, 5), 0, -0.09, 0.038); for (const x of [-1, 1]) for (const y of [-1, 1]) X.screw(k, bolt, foot, 0.006, 0.003, 'hex', x * 0.052, -0.09 + y * 0.075, 0.0535, x);
+    k.at();
+    // Tilt mechanism, its tension knob, and the two levers under the seat.
+    k.add(plastic, X.cbox(0.13, 0.05, 0.2, 0.01), 0, 0.4, 0.02); const kn = new THREE.Shape(); for (let i = 0; i < 24; i++) { const a = i / 24 * Math.PI * 2, r = i % 2 ? 0.026 : 0.0235; kn[i ? 'lineTo' : 'moveTo'](Math.cos(a) * r, Math.sin(a) * r); }
+    k.add(plastic, X.extrude(kn, 0.035, 0.004, 2), 0, 0.395, -0.125);
+    for (const q of [-1, 1]) { k.add(chrome, X.wire([V(q * 0.06, 0.4, 0.04 * q), V(q * 0.16, 0.398, 0.045 * q), V(q * 0.235, 0.392, 0.05 * q)], 0.0042, 16, 8)); k.add(plastic, X.cbox(0.06, 0.009, 0.024, 0.003), q * 0.255, 0.391, 0.052 * q); }
+    k.into(chair);
+  }
   const spine = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3([new THREE.Vector3(0, 0.41, 0.08), new THREE.Vector3(0, 0.4, 0.26), new THREE.Vector3(0, 0.5, 0.31), new THREE.Vector3(0, 0.78, 0.3)]), 24, 0.018, 10), plastic); spine.castShadow = true; chair.add(spine);
   // Gas lift (chrome piston in a black sleeve), five-star base with twin-wheel casters.
-  const sleeve = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.032, 0.2, 20), plastic); sleeve.position.y = 0.19; sleeve.castShadow = true; chair.add(sleeve);
+  const sleeve = new THREE.Mesh(X.lathe([[0.0335, -0.1], [0.032, -0.02], [0.031, -0.018], [0.031, -0.014], [0.0315, -0.012], [0.028, 0.094], [0.0265, 0.1], [0.018, 0.1]], 28), plastic); sleeve.position.y = 0.19; sleeve.castShadow = true; chair.add(sleeve);
   const piston = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.16, 20), chrome); piston.position.y = 0.34; chair.add(piston);
-  const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.05, 0.05, 20), plastic); hub.position.y = 0.085; chair.add(hub);
+  const hub = new THREE.Mesh(X.lathe([[0.03, -0.026], [0.05, -0.024], [0.05, 0.004], [0.046, 0.018], [0.034, 0.026]], 30), plastic); hub.position.y = 0.085; chair.add(hub);
   for (let i = 0; i < 5; i++) {
     const a = i / 5 * Math.PI * 2, leg = new THREE.Group(); leg.rotation.y = -a; chair.add(leg);
     const spoke = shape(0.29, 0.032, 0.046, 0.012, (p, k) => { const t = p.getX(k) / 0.29 + 0.5; p.setY(k, p.getY(k) * (1 - 0.35 * t) - 0.028 * t); p.setZ(k, p.getZ(k) * (1 - 0.3 * t)); });
     spoke.material = plastic; spoke.position.set(0.17, 0.085, 0); leg.add(spoke);
     const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.006, 0.006, 0.03, 8), chrome); stem.position.set(0.3, 0.048, 0); leg.add(stem);
-    for (const s2 of [-1, 1]) { const wheel = new THREE.Mesh(new THREE.CylinderGeometry(0.027, 0.027, 0.018, 20), plastic); wheel.rotation.x = Math.PI / 2; wheel.position.set(0.3, 0.027, s2 * 0.013); wheel.castShadow = true; leg.add(wheel); }
+    for (const s2 of [-1, 1]) { const wheel = new THREE.Mesh(X.lathe([[0, -0.009], [0.008, -0.009], [0.009, -0.0065], [0.019, -0.0065], [0.021, -0.009], [0.0255, -0.0085], [0.027, -0.006], [0.027, 0.006], [0.0255, 0.0085], [0.021, 0.009], [0.019, 0.0065], [0.009, 0.0065], [0.008, 0.009], [0, 0.009]], 26), plastic); wheel.rotation.x = Math.PI / 2; wheel.position.set(0.3, 0.027, s2 * 0.013); wheel.castShadow = true; leg.add(wheel); }
     const hood = new THREE.Mesh(new THREE.SphereGeometry(0.03, 16, 8, 0, Math.PI * 2, 0, Math.PI / 2), plastic); hood.scale.set(1, 0.9, 1.1); hood.position.set(0.3, 0.03, 0); leg.add(hood);
   }
   // Armrests: a steel-cored upright from under the seat and a padded top.
   for (const s of [-1, 1]) {
     const up = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3([new THREE.Vector3(s * 0.19, 0.42, 0.02), new THREE.Vector3(s * 0.28, 0.43, 0.02), new THREE.Vector3(s * 0.29, 0.52, 0.03), new THREE.Vector3(s * 0.285, 0.655, 0.04)]), 20, 0.014, 10), plastic); up.castShadow = true; chair.add(up);
+    { const k = new X.Kit(); k.add(plastic, X.cbox(0.04, 0.16, 0.055, 0.008), s * 0.288, 0.56, 0.035); k.add(foot, X.cbox(0.0412, 0.003, 0.0562, 0.001), s * 0.288, 0.6, 0.035); k.add(chrome, X.cbox(0.006, 0.02, 0.014, 0.002), s * 0.31, 0.625, 0.035); k.into(chair); }
     const pad = rbox(0.075, 0.028, 0.27, plastic, 0.013); pad.position.set(s * 0.285, 0.672, 0.03); chair.add(pad);
   }
   room.add(chair);
@@ -449,8 +533,15 @@ export function buildRoom() {
     for (const z of [-0.06, 0.06]) { const post = new THREE.Mesh(new THREE.CylinderGeometry(0.0035, 0.0035, 0.02, 8), metal); post.rotation.z = Math.PI / 2; post.position.set(-0.236, 0.2 + i * 0.184, z); drawers.add(post); }
   }
   for (const x of [-0.16, 0.16]) for (const z of [-0.2, 0.2]) { const w = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.02, 16), plastic); w.rotation.x = Math.PI / 2; w.position.set(x, 0.027, z); w.castShadow = true; drawers.add(w); }
+  {
+    const k = new X.Kit(); k.add(lacquer, X.slab(X.rrect(0.436, 0.512, 0.006), 0.014, 0.002, 3, 0.617)); k.add(foot, X.box(0.004, 0.54, 0.482), -0.2105, 0.34, 0);
+    k.at(X.frame([-0.226, 0.59, 0.2], [-1, 0, 0], [0, 1, 0])).add(bolt, X.latheZ([[0.008, 0], [0.008, 0.002], [0.007, 0.003], [0, 0.003]], 24)).add(foot, X.box(0.0014, 0.007, 0.0002), 0, 0, 0.00315); k.at();
+    for (const x of [-0.16, 0.16]) for (const z of [-0.2, 0.2]) { k.add(metal, X.cbox(0.05, 0.004, 0.05, 0.001), x, 0.058, z); k.add(metal, X.cbox(0.03, 0.034, 0.0036, 0.001), x, 0.042, z - 0.013); k.add(metal, X.cbox(0.03, 0.034, 0.0036, 0.001), x, 0.042, z + 0.013); k.add(bolt, new THREE.CylinderGeometry(0.0035, 0.0035, 0.032, 10), x, 0.027, z, Math.PI / 2); }
+    k.into(drawers);
+  }
   room.add(drawers);
-  const bin = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.11, 0.3, 24, 1, true), M(0x4a4f57, 0.7, { side: THREE.DoubleSide }));
+  // Spun-metal bin: wall with two pressed beads, rolled rim, and a floor.
+  const bin = new THREE.Mesh(X.lathe([[0, -0.144], [0.104, -0.144], [0.106, -0.15], [0.11, -0.15], [0.1125, -0.12], [0.1145, -0.115], [0.1135, -0.11], [0.133, 0.09], [0.1355, 0.095], [0.1345, 0.1], [0.139, 0.142], [0.143, 0.146], [0.143, 0.15], [0.139, 0.151], [0.136, 0.147], [0.108, -0.142], [0, -0.142]], 48), M(0x4a4f57, 0.55, { metalness: 0.35 }));
   bin.position.set(-2.85, FLOOR + 0.15, -0.7); bin.castShadow = true; room.add(bin);
 
   // ---- afternoon sun through the window, falling on the left wall ---------------

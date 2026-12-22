@@ -1,6 +1,8 @@
 // Nano USB Bluetooth dongle (TP-Link UB400 class: 14.8 x 6.8 x 18.9 mm overall). Self-plug convention like usb_drive.js.
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+import { usbAMetal as usbAShell } from './plugs.js';
+import { Kit, cbox, extrude, slab, latheZ, lathe, rrect, hole, frame, decal } from './detail.js';
 
 const mm = 1e-3;
 const _mats = {};
@@ -54,26 +56,9 @@ function labelTop(w, d, tex, fallback, x, y, z) {
 // mating plane at z = 0, 12.0 x 4.5 mm shell reaching 11.75 mm into the port (-Z), hollow side up (+Y).
 const USB_A_INSERT = 11.75 * mm;
 function usbAMetal(tongueColor = 0xe9e9e6) {
-  const depth = USB_A_INSERT, back = 0.8 * mm, t = 0.3 * mm, W = 12 * mm, H = 4.5 * mm;
-  const nickel = std('nickel', 0xb4b9c0, 0.36, 1, { side: THREE.DoubleSide });
-  const gold = std('gold', 0xdaa520, 0.3, 1);
-  const dark = std('dark', 0x050506, 0.9);
-  const shape = new THREE.Shape([[-W / 2, -H / 2], [W / 2, -H / 2], [W / 2, H / 2], [-W / 2, H / 2]].map(([x, y]) => new THREE.Vector2(x, y)));
-  const a = W / 2 - t, b = H / 2 - t;
-  shape.holes.push(new THREE.Path([[-a, b], [a, b], [a, -b], [-a, -b]].map(([x, y]) => new THREE.Vector2(x, y))));
-  const geo = new THREE.ExtrudeGeometry(shape, { depth: depth + back, bevelEnabled: false });
-  geo.translate(0, 0, -depth);
   const g = part('usb-a-plug', 'USB Type-A 플러그',
     '보드의 USB 포트에 직접 꽂는 금속 커넥터입니다. 접점 4개로 5V 전원과 데이터(D+/D−)를 주고받습니다.');
-  g.add(sh(new THREE.Mesh(geo, nickel)));
-  g.add(box(11.2 * mm, 1.85 * mm, depth - 0.6 * mm, std('tongue' + tongueColor, tongueColor, 0.5), 0, -0.98 * mm, -(depth - 0.6 * mm) / 2));
-  for (const [x, l] of [[-3.5, 7.4], [-1.0, 6.4], [1.0, 6.4], [3.5, 7.4]]) {
-    g.add(box(1.0 * mm, 0.06 * mm, l * mm, gold, x * mm, -0.03 * mm, -depth + 1.2 * mm + (l * mm) / 2));
-  }
-  for (const sy of [1, -1]) for (const sx of [1, -1]) {
-    g.add(box(2.5 * mm, 0.04 * mm, 2.0 * mm, dark, sx * 2.9 * mm, sy * 2.26 * mm, -depth + 5.2 * mm));
-  }
-  g.add(box(11.4 * mm, 3.9 * mm, 0.4 * mm, dark, 0, 0, back - 0.3 * mm));
+  usbAShell(g, USB_A_INSERT, 0.8 * mm, std('tongue' + tongueColor, tongueColor, 0.5));
   return g;
 }
 function finishSelfPlug(g, type, title, desc) {
@@ -97,8 +82,13 @@ export function build() {
 
   const cap = part('bt-cap', '블루투스 모듈 캡',
     '블루투스 컨트롤러 칩과 2.4 GHz 칩 안테나가 이 작은 캡 안에 들어 있습니다. 포트에서 6 mm 정도만 튀어나와 꽂아 둔 채로 써도 걸리적거리지 않습니다.');
-  cap.add(rbox(W, H, L, 1.6 * mm, black, 0, 0, z0 + L / 2));
-  for (const s of [1, -1]) cap.add(box(0.5 * mm, H * 0.7, L * 0.6, std('grip', 0x26282c, 0.7), s * (W / 2), 0, z0 + L / 2)); // finger grips
+  {
+    const k = new Kit(), g2 = std('grip', 0x26282c, 0.7);
+    k.add(black, extrude(rrect(W, H, 2 * mm), L, 0.8 * mm, 8, z0));
+    k.add(g2, extrude(rrect(W + 0.1 * mm, H + 0.1 * mm, 2.05 * mm), 0.5 * mm, 0, 8, z0 + 1.1 * mm));                       // parting band
+    for (const s of [-1, 1]) for (let i = 0; i < 3; i++) k.add(g2, cbox(0.5 * mm, H * 0.45, 0.6 * mm, 0.2 * mm), s * W / 2, 0, z0 + (2.6 + i * 1.1) * mm);
+    k.into(cap);
+  }
   const tex = canvasTex(256, 112, (c, w, h) => {
     c.fillStyle = '#141518'; c.fillRect(0, 0, w, h);
     c.strokeStyle = '#3c8dff'; c.lineWidth = 7; c.lineJoin = 'round'; c.lineCap = 'round';

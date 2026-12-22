@@ -73,7 +73,7 @@ const bench = new Bench(view, catalog, {
   onHover: showHover,
   onHint: t => setHint(t),
   onContext: (h, x, y) => openMenu(h, x, y),
-  onProgress: (n, of) => { $('#loading-text').textContent = `부품 놓는 중 ${n} / ${of}`; $('#loading-bar').style.width = `${Math.round(10 + 85 * n / of)}%`; },
+  onProgress: (n, of) => { if (!$('#loading')) return; $('#loading-text').textContent = `부품 놓는 중 ${n} / ${of}`; $('#loading-bar').style.width = `${Math.round(10 + 85 * n / of)}%`; },
   onReady: () => loaded(),
   onActivate: e => {
     if (e.per?.role === 'pc') ws.openPC(e);
