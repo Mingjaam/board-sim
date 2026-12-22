@@ -422,7 +422,7 @@ export class Bench {
     mesh.userData.pick = { kind: 'plug', key };
     // Plugs are a few millimetres across: give them an invisible, finger-sized grab area.
     const grab = new THREE.Mesh(grabGeo, grabMat);
-    grab.position.z = 0.008;
+    grab.position.z = 0.008; grab.userData.grab = true;
     mesh.add(grab);
     if (mesh !== e.group) { batch(mesh); this.scene.add(mesh); }
     e.plugs.push(p);
@@ -865,10 +865,54 @@ export class Bench {
     }
     if (!pick) return part ? { part, point: hit.point } : null;
     if (pick.kind === 'rotate') return { entity: this.entities.get(pick.id), rotate: true, point: hit.point };
-    if (pick.kind === 'cable') { const line = this.plugs.get(pick.key); return line ? { entity: line.owner, line, point: hit.point } : null; }
-    const plug = pick.kind === 'plug' ? this.plugs.get(pick.key) : null;
+    if (pick.kind === 'cable') { const line = this.plugs.get(pick.key); return line ? this._endInstead(line, hit.point, hits, e) || { entity: line.owner, line, point: hit.point } : null; }
+    const plug = pick.kind === 'plug' ? this._whichPlug(hits, e) || this.plugs.get(pick.key) : null;
     const entity = plug ? plug.owner : this.entities.get(pick.id);
     return { entity, plug, part, point: hit.point, object: hit.object, uv: hit.uv };
+  }
+
+  /** The connector meant, cables aside: the grab areas of neighbours overlap, so the one that is seen there wins, then the one nearest to the pointer. */
+  _whichPlug(hits, e) {
+    const near = new Set();
+    for (const h of hits) {
+      let o = h.object; while (o && !o.userData.pick) o = o.parent;
+      const pick = o?.userData.pick;
+      if (pick?.kind === 'cable') continue;
+      const plug = pick?.kind === 'plug' && this.plugs.get(pick.key);
+      if (!plug) break;                                // something solid: what is behind it is out of reach
+      if (!h.object.userData.grab) return plug;
+      near.add(plug);
+    }
+    let best = null, bd = Infinity;
+    for (const p of near) { const d = this._pxTo(p.mesh.localToWorld(new THREE.Vector3(0, 0, 0.008)), e); if (d < bd) { bd = d; best = p; } }
+    return best;
+  }
+
+  /** Screen distance from the pointer to a point in the room, in pixels. */
+  _pxTo(v, e) {
+    const s = v.clone().project(this.camera), r = this.canvas.getBoundingClientRect();
+    return Math.hypot((s.x + 1) / 2 * r.width + r.left - e.clientX, (1 - s.y) / 2 * r.height + r.top - e.clientY);
+  }
+
+  /**
+   * The pointer is on a cable. A connector is small and cables lie over it, so it wins over the cable when it is
+   * right behind it, or when the cable was hit close to its own end. Null: it is the cable that is meant.
+   */
+  _endInstead(line, point, hits, e) {
+    const first = line.owner.kind === 'cable' ? line.owner.plugs[0] : line;
+    if (this.viaOf(first).some(([x, z]) => Math.hypot(x - point.x, z - point.z) < 0.015)) return null;      // a spot it is pinned to: that is what gets dragged
+    const under = this._whichPlug(hits, e);
+    if (under) return { entity: under.owner, plug: under, point };
+    const own = line.owner, ends = (own.kind === 'cable' ? own.plugs : [line]).map(plug => ({ hit: { entity: own, plug, point }, at: plug.mesh.localToWorld(new THREE.Vector3(0, 0, 0.008)) }));
+    // An adapter in a socket is pulled out by its body: the start of its lead counts as that.
+    if (own.kind !== 'cable' && own.bodyPlug && this.hostOf(own.bodyPlug.key) && line.curve) ends.push({ hit: { entity: own, point }, at: line.curve.getPointAt(0) });
+    const length = (own.kind === 'cable' ? own.per.cable.length : line.spec?.length) || 1;
+    let best = null, bd = Infinity;
+    for (const end of ends) {
+      const d = end.at.distanceTo(point), px = this._pxTo(end.at, e);
+      if ((d < END_NEAR || px < END_PX && d < Math.min(0.12, length * 0.2)) && d < bd) { bd = d; best = end.hit; }
+    }
+    return best;
   }
 
   /** Point on the desk surface (or a plane `y` above it) under a screen position. */
@@ -1695,6 +1739,7 @@ function markerMaterial() {
   return new THREE.SpriteMaterial({ map: _marker, depthTest: false, transparent: true, sizeAttenuation: false, opacity: 0.45 });
 }
 
+const END_NEAR = 0.03, END_PX = 22;      // this close to its end (metres, or screen pixels when zoomed out) a cable is held by its connector
 const grabGeo = new THREE.SphereGeometry(0.015, 10, 8);
 const grabMat = new THREE.MeshBasicMaterial({ visible: false });
 const wifiMat = new THREE.LineDashedMaterial({ color: 0x4cc2ff, dashSize: 0.02, gapSize: 0.014, transparent: true, opacity: 0.85 });

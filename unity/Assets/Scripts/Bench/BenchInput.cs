@@ -159,7 +159,8 @@ namespace BoardLab {
 
     public Hit Pick(Vector2 at) {
       rig.Ray(at, out var origin, out var dir);
-      float best = float.MaxValue; Hit h = null;
+      float best = float.MaxValue, lineBest = float.MaxValue, seenBest = float.MaxValue; Hit h = null, onLine = null, seen = null;
+      var near = new List<(Plug p, Vector3 c, float t)>();      // connectors whose grab area is under the pointer
       // The rotation handle wins over whatever is behind it.
       if (ring.gameObject.activeSelf && selected != null) {
         float rb = float.MaxValue;
@@ -170,27 +171,59 @@ namespace BoardLab {
       foreach (var e in entities.Values) {
         if (e.group && e.model != null) {
           var b = BoundsCache(e);
-          if (RayBox(origin, dir, b.min, b.max, 0.02f, best) && RayModel(e.model, origin, dir, ref best, out var part, out var uv, out var hasUv)) {
-            var plug = e.kind == "selfplug" ? e.plugs[0] : null;
-            h = new Hit { entity = e, plug = plug, part = part.part, point = origin + dir * best, obj = part.t, uv = uv, hasUv = hasUv, t = best };
+          if (RayBox(origin, dir, b.min, b.max, 0.02f, e.kind == "selfplug" ? seenBest : best)) {
+            if (e.kind == "selfplug") {
+              if (RayModel(e.model, origin, dir, ref seenBest, out var sp, out var su, out var sh)) seen = new Hit { entity = e, plug = e.plugs[0], part = sp.part, point = origin + dir * seenBest, obj = sp.t, uv = su, hasUv = sh, t = seenBest };
+            } else if (RayModel(e.model, origin, dir, ref best, out var part, out var uv, out var hasUv)) h = new Hit { entity = e, part = part.part, point = origin + dir * best, obj = part.t, uv = uv, hasUv = hasUv, t = best };
           }
         }
         foreach (var p in e.plugs) {
           if (p.mesh && p.mesh != e.group) {
             // Plugs are a few millimetres across: an invisible, finger-sized grab area goes with each.
             var c = Lab.Mat(p.mesh).MultiplyPoint3x4(new Vector3(0, 0, 0.008f));
-            bool got = RaySphere(origin, dir, c, 0.015f, ref best);
-            if (RayModel(p.model, origin, dir, ref best, out _, out _, out _)) got = true;
-            if (got) h = new Hit { entity = e, plug = p, point = origin + dir * best, t = best };
+            float g = float.MaxValue;
+            if (RaySphere(origin, dir, c, 0.015f, ref g)) near.Add((p, c, g));
+            if (RayModel(p.model, origin, dir, ref seenBest, out _, out _, out _)) seen = new Hit { entity = e, plug = p, point = origin + dir * seenBest, t = seenBest };
           }
-          if (p.cableGo && p.curve != null && RayCable(p, origin, dir, ref best)) h = new Hit { entity = e, line = p, point = origin + dir * best, t = best };
+          if (p.cableGo && p.curve != null && RayCable(p, origin, dir, ref lineBest)) onLine = new Hit { entity = e, line = p, point = origin + dir * lineBest, t = lineBest };
         }
         if (e.kind == "selfplug" && e.group) {
           var c = Lab.Mat(e.group).MultiplyPoint3x4(new Vector3(0, 0, 0.008f));
-          if (RaySphere(origin, dir, c, 0.015f, ref best)) h = new Hit { entity = e, plug = e.plugs[0], point = origin + dir * best, t = best };
+          float g = float.MaxValue;
+          if (RaySphere(origin, dir, c, 0.015f, ref g)) near.Add((e.plugs[0], c, g));
         }
       }
-      return h;
+      // The grab areas of neighbouring connectors overlap: the one that is seen there wins, then the one nearest to the pointer.
+      if (seen != null && seen.t < best) h = seen;
+      else {
+        float bd = float.MaxValue, solid = best;
+        foreach (var n in near) {
+          if (n.t >= solid) continue;
+          float d = Vector2.Distance(rig.Project(n.c, out _), at);
+          if (d < bd) { bd = d; h = new Hit { entity = n.p.owner, plug = n.p, point = origin + dir * n.t, t = n.t }; }
+        }
+      }
+      if (onLine == null || h != null && h.t <= onLine.t) return h;
+      return EndInstead(onLine, h, at) ?? onLine;
+    }
+
+    const float END_NEAR = 0.03f, END_PX = 22;      // this close to its end (metres, or screen pixels when zoomed out) a cable is held by its connector
+
+    /// The pointer is on a cable. A connector is small and cables lie over it, so it wins over the cable when it is
+    /// right behind it (`under`), or when the cable was hit close to its own end. Null: it is the cable that is meant.
+    Hit EndInstead(Hit on, Hit under, Vector2 at) {
+      var line = on.line; var own = line.owner; var point = on.point; bool loose = own.kind == "cable";
+      foreach (var v in ViaOf(loose ? own.plugs[0] : line)) if (Vector2.Distance(v, new Vector2(point.x, point.z)) < 0.015f) return null;      // a spot it is pinned to: that is what gets dragged
+      if (under?.plug != null) return under;
+      float length = loose ? own.per["cable"]["length"].F(1) : line.SpecLength, bd = float.MaxValue; Hit best = null;
+      void End(Vector3 p, Plug plug) {
+        float d = Vector3.Distance(p, point), px = Vector2.Distance(rig.Project(p, out bool front), at);
+        if ((d < END_NEAR || front && px < END_PX && d < Mathf.Min(0.12f, length * 0.2f)) && d < bd) { bd = d; best = new Hit { entity = own, plug = plug, point = point, t = on.t }; }
+      }
+      foreach (var p in loose ? own.plugs : new List<Plug> { line }) if (p.mesh) End(Lab.Mat(p.mesh).MultiplyPoint3x4(new Vector3(0, 0, 0.008f)), p);
+      // An adapter in a socket is pulled out by its body: the start of its lead counts as that.
+      if (!loose && own.bodyPlug != null && Seated(own)) End(line.curve.GetPointAt(0), null);
+      return best;
     }
 
     readonly Dictionary<Entity, (Bounds b, Vector3 p, Quaternion q, int frame)> boundsCache = new Dictionary<Entity, (Bounds, Vector3, Quaternion, int)>();
