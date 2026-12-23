@@ -4,6 +4,7 @@
 //   /api/state           whole bench as JSON (objects, plugs, board status, guest reports)
 //   /api/op              POST one lab command (same commands the UI sends)
 //   /api/exec            POST { board, run } -> run a shell command inside that board
+//   /api/doc/<id>/<n>.jpg | <id>.pdf | <id>.json   a printed guide: one page, all of it, its contents
 //   /api/wait            POST { board, state } -> block until the board reaches a state
 //   /api/serial/<board>  recent debug-UART text
 //   /api/screen/<board>  PNG of the board's video output
@@ -26,6 +27,8 @@ import { BOARDS, PERIPHERALS, EXPERIMENTS } from './catalog.js';
 import { Lab } from './lab.js';
 import { attachChat, attachChatRelay } from './chat.js';
 import { sendStatic } from './static.js';
+import { PrintShop } from './print.js';
+import { kitList, setupKit } from './kits.js';
 
 const lab = new Lab();
 
@@ -64,7 +67,11 @@ const ops = {
   sensorInput: m => lab.sensorInput(m.id, !!m.down),
   wifi: m => lab.wifiJoin(m.board, m.ssid, m.psk),
   remove: m => lab.removeObject(m.id),
-  move: m => lab.moveObject(m.id, m.pos, m.rotY),
+  move: m => lab.moveObject(m.id, m.pos, m.rotY, m.quat),
+  kits: () => kitList(),
+  kit: m => setupKit(lab, m.kit, m.at, m.near),
+  guides: () => shop.list(),
+  print: (m, ws) => shop.print(m, ws),
   moveMany: m => lab.moveMany(m.list),
   benchRun: m => lab.benchRun(m.board),
   benchCmd: m => lab.benchCmd(m.board, m.run),
@@ -90,12 +97,34 @@ const readBody = req => new Promise((resolve, reject) => {
 });
 const stripAnsi = s => s.replace(/\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b[()][A-Z0-9]|\x1b[=>]|\r/g, '');
 
+/** Pages of a printed guide: read by every client, written by the page that draws them. */
+async function docFile(req, res, u) {
+  const m = /^\/api\/doc\/([a-z0-9]+)(?:\/(\d+)\.jpg|\.(pdf|json))$/.exec(u.pathname);
+  if (!m) return json(res, 404, { ok: false, error: 'not found' });
+  if (req.method === 'POST' && m[2]) {
+    const chunks = []; let n = 0;
+    for await (const d of req) { n += d.length; if (n > 3e6) { req.destroy(); return undefined; } chunks.push(d); }
+    await shop.store(m[1], Number(m[2]), Number(u.searchParams.get('of')), Buffer.concat(chunks));
+    return json(res, 200, { ok: true });
+  }
+  const send = (type, data, name) => {
+    res.writeHead(200, { 'content-type': type, 'cache-control': 'private, max-age=31536000, immutable', ...(name ? { 'content-disposition': `attachment; filename*=UTF-8''${encodeURIComponent(name)}` } : {}) });
+    res.end(data);
+  };
+  try {
+    if (m[2]) return send('image/jpeg', await fs.promises.readFile(shop.page(m[1], Number(m[2]))), u.searchParams.has('save') ? `${shop.doc(m[1]).title} ${m[2]}쪽.jpg` : '');
+    if (m[3] === 'json') return json(res, 200, shop.doc(m[1]));
+    const pdf = shop.pdf(m[1]);
+    return send('application/pdf', pdf.data, u.searchParams.has('save') ? pdf.name : '');
+  } catch (e) { if (e.code === 'ENOENT') return json(res, 404, { ok: false, error: '없는 문서입니다' }); throw e; }
+}
+
 async function api(req, res, u) {
   const [, , name, arg] = u.pathname.split('/');
   if (name === 'catalog') {
     const boards = {};
     for (const [k, b] of Object.entries(BOARDS)) boards[k] = { ...b, imageReady: fs.existsSync(path.join(IMAGES, b.golden)) };
-    return json(res, 200, { boards, peripherals: PERIPHERALS, experiments: EXPERIMENTS });
+    return json(res, 200, { boards, peripherals: PERIPHERALS, experiments: EXPERIMENTS, kits: kitList() });
   }
   if (name === 'state') return json(res, 200, lab.describe());
   if (name === 'serial') {
@@ -113,6 +142,7 @@ async function api(req, res, u) {
     res.writeHead(200, { 'content-type': 'image/png', 'cache-control': 'no-store' });
     return res.end(await fs.promises.readFile(file));
   }
+  if (name === 'doc') return docFile(req, res, u);
   if (req.method !== 'POST') return json(res, 405, { ok: false, error: 'POST 요청이어야 합니다' });
   const m = await readBody(req);
   if (name === 'op') {
@@ -158,6 +188,9 @@ const VIEWER_OPS = new Set(['layoutList', 'benchList', 'sizes', 'camshot']);
 const clients = new Set();
 const broadcast = msg => { const s = JSON.stringify(msg); for (const c of clients) if (c.readyState === 1) c.send(s); };
 
+const shop = new PrintShop(lab, broadcast);
+lab.onPrinterMoved = o => shop.follow(o);
+
 lab.on('state', () => broadcast({ t: 'state', ...lab.snapshot() }));
 lab.on('status', (id, status) => broadcast({ t: 'status', id, status }));
 lab.on('moved', m => broadcast({ t: 'moved', ...m }));
@@ -180,16 +213,19 @@ wss.on('connection', ws => {
     try {
       // A phone opens the lab as a viewer: from then on that connection may only read.
       if (m.op === 'viewer') { ws.viewer = true; return; }
+      // A web page that can draw the pages of a guide says so.
+      if (m.op === 'renderer') { shop.renderers.add(ws); return; }
+      if (m.op === 'renderFailed') { shop.failed(m.doc, m.error); return; }
       if (ws.viewer && !VIEWER_OPS.has(m.op)) throw new Error('보기 전용 연결입니다');
       const fn = ops[m.op];
       if (!fn) throw new Error(`unknown op ${m.op}`);
-      const r = await fn(m);
+      const r = await fn(m, ws);
       if (m.rid) ws.send(JSON.stringify({ t: 'reply', rid: m.rid, ok: true, result: r ?? null }));
     } catch (e) {
       ws.send(JSON.stringify({ t: 'reply', rid: m.rid, ok: false, error: e.message }));
     }
   });
-  ws.on('close', () => clients.delete(ws));
+  ws.on('close', () => { clients.delete(ws); shop.renderers.delete(ws); });
 });
 
 // --- display: websocket <-> QEMU VNC ---------------------------------------

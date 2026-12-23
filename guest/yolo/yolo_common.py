@@ -1,10 +1,13 @@
 """YOLOv8 (ONNX) detection helpers shared by yolo_cam.py and yolo_bench.py.
-Only numpy, OpenCV and onnxruntime are needed; NMS is done in numpy so old
+Only numpy, OpenCV and onnxruntime are needed (not even onnxruntime while the lab's accelerator is on); NMS is done in numpy so old
 OpenCV builds (3.2 on Ubuntu 18.04) work too."""
 import json, os, time
 import numpy as np
 import cv2
-import onnxruntime as ort
+try:
+    import onnxruntime as ort
+except ImportError:          # it comes from PyPI: a board set up without internet does not have it
+    ort = None
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 MODEL = os.path.join(HERE, 'yolov8n-320.onnx')
@@ -46,15 +49,18 @@ def accel_info():
 class Detector:
     def __init__(self, model=MODEL, threads=None):
         self.accel = None
-        so = ort.SessionOptions()
         self.threads = threads or os.cpu_count() or 1
+        self.model = os.path.basename(model)
+        self.sess, self.size = None, 320
+        if ort is None:
+            return
+        so = ort.SessionOptions()
         so.intra_op_num_threads = self.threads
         so.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
         self.sess = ort.InferenceSession(model, so, providers=['CPUExecutionProvider'])
         inp = self.sess.get_inputs()[0]
         self.inp = inp.name
         self.size = int(inp.shape[2])
-        self.model = os.path.basename(model)
 
     def pre(self, img):
         s = self.size
@@ -77,6 +83,8 @@ class Detector:
             except Exception:
                 pass                                  # accelerator not reachable: fall back to the CPU
         self.accel = None
+        if self.sess is None:
+            raise RuntimeError('onnxruntime is missing: switch the accelerator on, or connect the internet and pip3 install onnxruntime')
         return self.sess.run(None, {self.inp: x})[0]
 
     def _remote(self, a, x):

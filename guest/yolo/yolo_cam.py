@@ -74,7 +74,11 @@ def infer():
             f, fid = state['frame'], state['fid']
         if f is None or (fid == state['det_fid'] and a.image and state['n']):
             time.sleep(0.1); continue
-        dets, ms = det.detect(f, state['conf'])
+        try:
+            dets, ms = det.detect(f, state['conf'])
+        except RuntimeError as e:
+            state['msg'] = str(e); time.sleep(2); continue
+        state['msg'] = ''
         # which engine ran the network: the lab's accelerator (GPU / BPU stand-in) or this board's CPU
         state['model'] = '%s %dpx | %s' % (det.model.replace('.onnx', ''), det.size, det.accel or 'CPU x%d' % det.threads)
         with lock:

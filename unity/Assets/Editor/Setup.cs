@@ -149,7 +149,7 @@ namespace BoardLab.EditorTools {
 
     public static void Build() {
       try {
-        string dir = Path.GetFullPath(Path.Combine(Application.dataPath, "..", "Build"));
+        string dir = Environment.GetEnvironmentVariable("BOARDLAB_OUT") ?? Path.GetFullPath(Path.Combine(Application.dataPath, "..", "Build"));
         Directory.CreateDirectory(dir);
         var opts = new BuildPlayerOptions { scenes = new[] { "Assets/Scenes/Main.unity" }, locationPathName = Path.Combine(dir, "BoardLab.exe"), target = BuildTarget.StandaloneWindows64, options = BuildOptions.None };
         var report = BuildPipeline.BuildPlayer(opts);

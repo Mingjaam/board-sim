@@ -152,6 +152,7 @@ namespace BoardLab {
       foreach (var id in labelEls.Keys.ToArray()) if (!bench.entities.ContainsKey(id)) { labelEls[id].RemoveFromHierarchy(); labelEls.Remove(id); }
       foreach (var e in bench.entities.Values) {
         if (e.board == null || !e.group) continue;
+        if (!e.group.gameObject.activeSelf) continue;      // not brought to the bench yet
         if (!labelEls.TryGetValue(e.id, out var el)) {
           el = Ui.Box("board-label", Ui.Box("dot"), new Label(), Ui.Lbl("", "small")); el.pickingMode = PickingMode.Ignore;
           foreach (var c in el.Children()) c.pickingMode = PickingMode.Ignore;

@@ -37,7 +37,12 @@ namespace BoardLab {
       }
       string key = text + "\n" + sub;
       if (f.key == key) return;
-      f.key = key; f.title.text = text; f.sub.text = sub; f.sub.style.display = sub.Length > 0 ? DisplayStyle.Flex : DisplayStyle.None;
+      f.key = key; f.title.text = text; f.sub.text = sub;
+      // Long names are set smaller so they fit the plate (730 wide), as on the web.
+      float Fit(string t, float size) { float w = 0; foreach (char c in t) w += c >= 0x1100 ? 0.95f : c == ' ' ? 0.3f : 0.6f; return Mathf.Min(size, 730 / Mathf.Max(1, w)); }
+      f.title.style.fontSize = Fit(text, 92) * (text.Length > 7 ? 0.84f : 1);      // the bold face is wider
+      f.sub.style.fontSize = Fit(sub, 46);
+      f.sub.style.display = sub.Length > 0 ? DisplayStyle.Flex : DisplayStyle.None;
     }
   }
 }

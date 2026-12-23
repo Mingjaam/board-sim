@@ -86,7 +86,9 @@ namespace BoardLab {
     public void OnReady() { ui.Loaded(); if (shotView != null) ShotView(shotView); }
     public void OnActivate(Entity e, Hit h) {
       string role = e.Role;
-      if (role == "pc") OpenPC(e);
+      if (role == "printer") PrintMenu(e);
+      else if (role == "paper") OpenGuide(e);
+      else if (role == "pc") OpenPC(e);
       else if (role == "display" && PcOf(e) != null) OpenPC(PcOf(e));
       else if (role == "display") EnterControl(e);
       else if (role == "power-strip") Act("switch", e);
@@ -230,8 +232,11 @@ namespace BoardLab {
           Add("콘솔 열기", () => OpenConsole(e.id), "더블클릭");
           Add("전원 버튼 누르기", () => Act("power", e));
           if (liveInfo.ContainsKey(e.id)) Add(e.Props["gui"].B() ? "데스크톱 화면 끄기 (텍스트 콘솔)" : "데스크톱 화면 켜기 (GUI)", () => Act("gui", e));
+          Add("이 실험 가이드 인쇄", () => PrintMenu(null, e.id));
           Add("성능 측정", () => OpenBench(e.id));
         }
+        if (role == "printer") Add("가이드 인쇄…", () => PrintMenu(e), "더블클릭");
+        if (role == "paper") { Add("PDF로 열기", () => OpenGuide(e), "더블클릭"); Add("PDF로 저장", () => OpenGuide(e, true)); }
         if (role == "display") { Add(PcOf(e) != null ? "PC 화면 열기" : "이 화면 앞에 앉기", () => OnActivate(e, null), "더블클릭"); if (PcOf(e) == null) Add("큰 창으로 보기", () => Act("popout", e)); }
         if (role == "pc") Add("PC 화면 열기", () => OpenPC(e), "더블클릭");
         if (role == "power-strip") Add(Bench.IsOff(e.obj) ? "스위치 켜기" : "스위치 끄기", () => Act("switch", e), "더블클릭");
@@ -255,7 +260,7 @@ namespace BoardLab {
     /// Put a copy of every selected object next to the original.
     void Duplicate() {
       foreach (var e in bench.sel.ToArray()) {
-        var props = (JObject)e.Props.DeepClone(); props.Remove("rest"); props.Remove("hostname"); props.Remove("line");
+        var props = (JObject)e.Props.DeepClone(); props.Remove("rest"); props.Remove("hostname"); props.Remove("line"); props.Remove("at"); props.Remove("slot"); props.Remove("kit");
         var c = Lab.ClampToDesk(e.Pos.x + 0.08f, e.Pos.z + 0.08f, 0.04f);
         net.Send("add", Lab.Obj("type", e.type, "pos", new JArray(c.x, 0f, c.y), "rotY", e.RotY, "props", props)).Then(null, Fail);
       }
@@ -282,12 +287,18 @@ namespace BoardLab {
       });
       net.On("status", m => {
         var st = m["status"] as JObject; if (st == null) return;
-        bench.SetStatus(m["id"].S(), st);
+        bench.StatusNews(m["id"].S(), st);
         if (st["state"].S() == "error") ui.Toast($"{m["id"].S()}: {st["msg"].S()}", true);
       });
       net.On("moved", m => {
         if (!bench.entities.TryGetValue(m["id"].S(), out var e) || bench.drag?.entity == e || bench.drag?.rotate == e) return;
         e.obj["pos"] = m["pos"]; e.obj["rotY"] = m["rotY"];
+        if (e.type == "paper") {
+          if (m["quat"] is JArray) e.obj["quat"] = m["quat"]; else e.obj.Remove("quat");
+          if (!m["tray"].B()) (e.obj["props"] as JObject)?.Remove("at");
+          if (e.group) Bench.PlaceObject(e.group, e.obj);
+          return;
+        }
         if (e.group && !bench.HostOf(e.id + ":ac", out _, out _)) { e.group.localPosition = new Vector3(e.Pos.x, 0, e.Pos.z); e.group.localRotation = Lab.RotY(e.RotY); }
         bench.dirty = true;
       });

@@ -7,7 +7,6 @@
 EXP_NAME=robot; . /run/exp-common.sh
 banner "PIN LIBRARY LAB: HC-SR04 distance -> servo angle + OLED"
 for kv in $EXP_ARGS; do eval "P_${kv%%=*}=${kv#*=}"; done
-# Needs the internet (router WAN cabled to the internet socket) the first time.
 python3 -c 'import PIL, smbus' 2>/dev/null || apt_install python3-pil python3-smbus
 # On the desktop: distance and servo angle as tiles and graphs, over a terminal with the log.
 gui_standard tiles,plots "Pin library lab" && export EXP_VIEW=1
@@ -81,6 +80,7 @@ def show(lines, bar):
     cmd(0x21, 0, 127, 0x22, 0, 7)
     for i in range(0, 1024, 32): oled.write_i2c_block_data(0x3C, 0x40, buf[i:i + 32])
 
+shown = None      # did the last picture reach the display?
 while True:
     d = distance_cm() if TRIG and ECHO else None
     angle = None
@@ -91,11 +91,11 @@ while True:
              'tiles': [['HC-SR04 거리 (TRIG %d, ECHO %d)' % (TRIG, ECHO), '%.1f cm' % d if d is not None else '응답 없음', '' if d is not None else 'bad'],
                        ['SG90 서보 (핀 %d, 50 Hz)' % SERVO, '%.0f °' % angle if angle is not None else '-', 'on' if angle is not None else 'off'],
                        ['PWM 듀티', '%.1f %%' % (2.5 + angle / 180.0 * 10.0) if angle is not None else '-', ''],
-                       ['OLED SSD1306 (I2C 0x3C)', '표시 중' if oled else '없음', 'ok' if oled else 'bad']],
+                       ['OLED SSD1306 (I2C 0x3C)', '없음' if not oled else '표시 중' if shown is None else shown, 'ok' if oled and shown is None else 'bad']],
              'series': dict(([('거리 (cm)', round(d, 1))] if d is not None else []) + ([('서보 각도 (°)', round(angle, 1))] if angle is not None else []))})
     tty('\r\033[KHC-SR04 %s | servo %s' % ('%.1f cm' % d if d is not None else 'no echo', '%.0f deg' % angle if angle is not None else 'n/a'))
     if oled:
-        try: show(['Distance', '%.1f cm' % d if d is not None else '-- cm', 'Servo %.0f deg' % angle if angle is not None else ''], (d or 0) / 100.0)
-        except Exception as e: tty(' (OLED: %s)' % e)
+        try: show(['Distance', '%.1f cm' % d if d is not None else '-- cm', 'Servo %.0f deg' % angle if angle is not None else ''], (d or 0) / 100.0); shown = None
+        except Exception as e: shown = '그리기 오류'; tty(' (OLED: %s)' % e)
     time.sleep(0.5)
 PY

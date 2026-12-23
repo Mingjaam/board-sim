@@ -55,6 +55,17 @@ namespace BoardLab {
             case "rclickid": sub = Click(ScreenOfEntity(a[1]), 2); break;
             case "dragid": sub = Drag(ScreenOfEntity(a[1]), ScreenOf(new Vector3(Num(a[2]), 0, Num(a[3])))); break;        // dragid <id> <x> <z>
             case "dragpx": sub = Drag(new Vector2(Num(a[1]), Num(a[2])), new Vector2(Num(a[3]), Num(a[4])), a.Length > 5 ? int.Parse(a[5]) : 0); break;
+            case "picks": {                                                                                                  // what a press on every plugged-in connector, and on the middle of every cable, takes hold of
+              int plugN = 0, plugOk = 0, plugLine = 0, midN = 0, midLine = 0;
+              foreach (var q in bench.plugs.Values) {
+                if (q.mesh && q.mesh != q.owner.group && bench.conns.ContainsKey(q.key)) {
+                  var h = bench.Pick(ScreenOf(Lab.Mat(q.mesh).MultiplyPoint3x4(new Vector3(0, 0, 0.008f)))); plugN++;
+                  if (h?.plug != null) plugOk++; else if (h?.line != null) plugLine++;
+                }
+                if (q.cableGo && q.curve != null) { midN++; if (bench.Pick(ScreenOf(q.curve.GetPointAt(0.5f)))?.line != null) midLine++; }
+              }
+              T($"picks plugs {plugN} plug {plugOk} line {plugLine} | middles {midN} line {midLine}"); break;
+            }
             case "boxsel": sub = Drag(new Vector2(Num(a[1]), Num(a[2])), new Vector2(Num(a[3]), Num(a[4])), 0, 8, true); break;
             case "plugdrag": {                                                                                               // plugdrag <plugKey> <obj> <port>
               var p = bench.plugs[a[1]]; var host = bench.entities[a[2]]; var port = host.ports.Find(x => x.id == a[3]);

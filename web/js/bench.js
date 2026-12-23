@@ -8,6 +8,7 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { Assembly } from './assemble.js';
 import { batch, PICK_LAYER, AO_LAYER } from './batch.js';
 import { buildRoom, buildLights, buildMemo, clampToDesk, DESKS, roomReady } from '/models/room.js';
 
@@ -21,6 +22,12 @@ const clamp = (n, lo, hi) => Math.min(hi, Math.max(lo, n));
 /** Put a model where its object says. A block that has tipped over carries its full orientation (`quat`); its centre is half its size above `pos`. */
 const _pq = new THREE.Quaternion(), _pv = new THREE.Vector3();
 export function placeObject(group, o) {
+  if (o.type === 'paper') {
+    // In the printer's tray it lies on the tray's slope; stuck to something upright it carries its full orientation.
+    group.position.set(o.pos[0], o.pos[1] || 0, o.pos[2]);
+    if (o.quat) group.quaternion.set(...o.quat); else group.rotation.set(o.props?.at ? -0.0964 : 0, o.rotY || 0, 0, 'YXZ');
+    return;
+  }
   if (o.quat) {
     const h = (o.props?.size || 0.03) / 2;
     group.quaternion.copy(_pq.set(...o.quat));
@@ -35,6 +42,8 @@ export class Bench {
    * @param {object} api      { send, post, toast, onSelect, onHover, onHint, onActivate }
    */
   constructor(canvas, catalog, api) {
+    this.asm = new Assembly(this);
+    this._news = { n: 0, of: new Map() };
     this.canvas = canvas; this.catalog = catalog; this.api = api;
     this.entities = new Map();
     this.plugs = new Map();
@@ -85,7 +94,7 @@ export class Bench {
     this.raycaster = new THREE.Raycaster();
     this.raycaster.layers.enable(PICK_LAYER);          // the per-part meshes live there (see batch.js)
     this.markers = new THREE.Group(); this.scene.add(this.markers);
-    const room = buildRoom(); batch(room);
+    const room = this.room = buildRoom(); batch(room);
     this.scene.add(room, buildLights());
 
     // Sticky note with the login for each board's OS image.
@@ -160,7 +169,10 @@ export class Bench {
     if (Math.abs(near - this.camera.near) > this.camera.near * 0.1) { this.camera.near = near; this.camera.updateProjectionMatrix(); }
     // Things that move by themselves (blocks an arm pushes) re-route the cables a few times a second, not on every report.
     if (this._layoutWant && t - (this._layoutAt || 0) > 300) { this._layoutWant = false; this.dirty = true; }
+    const now = performance.now();
+    this.asm.before(now);
     this._layout();
+    this.asm.after(now);
     this._animatePulses(t);
     for (const fn of this.frameHooks) fn(t);
     this._placeRing();
@@ -303,11 +315,12 @@ export class Bench {
   // -------------------------------------------------------------- entities
   /** Server state -> scene. Calls are serialised because model loading is async. */
   applyState(state) {
-    this._applying = this._applying.then(() => this._apply(state)).catch(e => console.error(e));
+    const since = this._news.n;      // reports that come while this state is still being built are newer than it
+    this._applying = this._applying.then(() => this._apply(state, since)).catch(e => console.error(e));
     return this._applying;
   }
 
-  async _apply(state) {
+  async _apply(state, since = 0) {
     const fresh = Object.values(state.objects).filter(o => !this.entities.has(o.id));
     if (fresh.length > 1) {
       // Fetch every model's code (and the scanned board model) together, not one after another as each is first needed.
@@ -315,23 +328,29 @@ export class Bench {
       await Promise.all([import('/models/plugs.js'), ...[...models].map(m => import(`/models/${m}.js`).then(mod => mod.preload?.()))].map(p => p.catch(() => {})));
     }
     let built = 0, breath = performance.now();
+    const stepwise = this.asm.wants(fresh.length);
     for (const [id, o] of Object.entries(state.objects)) {
       if (!this.entities.has(id)) {
         await this._create(o);
+        if (stepwise) this.asm.hide(this.entities.get(id));
         this.api.onProgress?.(++built, fresh.length);
         // Building is heavy work: let the page draw and answer the pointer between objects.
         // (Behind the loading screen nobody sees those frames, so there only often enough to move the progress bar.)
         if (performance.now() - breath > (this.ready ? 24 : 250)) { await new Promise(r => setTimeout(r)); breath = performance.now(); }
       }
-      const e = this.entities.get(id);
+      let e = this.entities.get(id);
+      if (e.madeOf !== undefined && e.madeOf !== JSON.stringify(o.props.parts)) { const sel = this.selected === e; this._dispose(e); await this._create(o); e = this.entities.get(id); if (sel) this.select(e); }      // a made-up thing was changed
       e.obj = o;
       if (e.group && this.drag?.entity !== e && this.drag?.rotate !== e) placeObject(e.group, o);
       const led = e.per?.role === 'power-strip' && e.group?.userData.led;
       if (led) led.material.emissiveIntensity = o.props.on === false ? 0 : 1.6;
     }
     for (const [id, e] of [...this.entities]) if (!state.objects[id]) this._dispose(e);
+    const moved = this.asm.changed(state.conns);
     this.conns = state.conns;
-    this.status = state.status || this.status;
+    this.asm.plan(moved);
+    this.status = { ...(state.status || this.status) };
+    for (const [id, x] of this._news.of) if (x.n > since && this.entities.has(id)) this.status[id] = x.status;
     for (const id of Object.keys(this.status)) this.setStatus(id, this.status[id]);
     this.dirty = true;
     if (!this.ready) {
@@ -350,6 +369,7 @@ export class Bench {
   async _create(o) {
     const board = this.catalog.boards[o.type], per = this.catalog.peripherals[o.type];
     const e = { id: o.id, type: o.type, obj: o, board, per, group: null, ports: [], plugs: [], kind: board ? 'board' : 'peripheral' };
+    if (o.type === 'custom') e.madeOf = JSON.stringify(o.props.parts);
     const { buildPlug } = await import('/models/plugs.js').catch(() => ({ buildPlug: fallbackPlug }));
     let selfPlug = per?.selfPlug;
     try {
@@ -402,7 +422,7 @@ export class Bench {
     mesh.userData.pick = { kind: 'plug', key };
     // Plugs are a few millimetres across: give them an invisible, finger-sized grab area.
     const grab = new THREE.Mesh(grabGeo, grabMat);
-    grab.position.z = 0.008;
+    grab.position.z = 0.008; grab.userData.grab = true;
     mesh.add(grab);
     if (mesh !== e.group) { batch(mesh); this.scene.add(mesh); }
     e.plugs.push(p);
@@ -422,6 +442,8 @@ export class Bench {
     this.entities.delete(e.id);
   }
 
+  /** A report from the server about one board. */
+  statusNews(id, status) { this._news.of.set(id, { n: ++this._news.n, status }); this.setStatus(id, status); }
   setStatus(id, status) {
     this.status[id] = status;
     const e = this.entities.get(id);
@@ -576,12 +598,20 @@ export class Bench {
     e.group.position.copy(pose.pos).sub(b.pos.clone().applyMatrix4(R));
   }
 
+  /** Put a plug (or an adapter's body) where it is when it is in nothing. */
+  loosePose(p) {
+    if (p.body) { const e = p.owner; e.group.position.set(e.obj.pos[0], 0, e.obj.pos[2]); e.group.rotation.set(0, e.obj.rotY || 0, 0); return; }
+    const [x, z, yaw] = this.restOf(p);
+    p.mesh.position.set(x, p.lift, z);
+    p.mesh.rotation.set(0, yaw, 0);
+  }
+
   _placePlug(p) {
     if (p.body) {
       const h = this.hostOf(p.key), e = p.owner;
       if (this.drag?.entity === e) return;
-      if (h) this._seatBody(e, this.portPose(h.host, h.port));
-      else { e.group.position.set(e.obj.pos[0], 0, e.obj.pos[2]); e.group.rotation.set(0, e.obj.rotY || 0, 0); }
+      if (h) this._seatBody(e, this.portPose(h.host, h.port)); else this.loosePose(p);
+      this.asm.tween(p);
       return;
     }
     if (this.drag?.plug === p) return;            // being carried: the drag handler places it
@@ -589,11 +619,8 @@ export class Bench {
     if (h) {
       const { pos, dir, up } = this.portPose(h.host, h.port, p.key);
       poseAt(p.mesh, pos, dir, up);
-      return;
-    }
-    const [x, z, yaw] = this.restOf(p);
-    p.mesh.position.set(x, p.lift, z);
-    p.mesh.rotation.set(0, yaw, 0);
+    } else this.loosePose(p);
+    this.asm.tween(p);
   }
 
   _layout() {
@@ -616,7 +643,7 @@ export class Bench {
     const out = [];
     for (const e of this.entities.values()) {
       if (!e.foot || !e.group || e.kind === 'selfplug' || e.kind === 'cable') continue;
-      if (e.obj.type === 'block') continue;                                // small things an arm carries about: cables do not dodge them
+      if (e.obj.type === 'block' || e.obj.type === 'paper') continue;                                // small things an arm carries about: cables do not dodge them
       if (e.bodyPlug && this.hostOf(e.bodyPlug.key)) continue;             // an adapter standing in the strip
       const f = e.foot, g = e.group.position, c = Math.cos(e.group.rotation.y), s = Math.sin(e.group.rotation.y);
       const poly = m => [[f.minX - m, f.minZ - m], [f.maxX + m, f.minZ - m], [f.maxX + m, f.maxZ + m], [f.minX - m, f.maxZ + m]]
@@ -738,7 +765,7 @@ export class Bench {
     if (this.hoverMark.visible) { this.hoverMark.position.set(hv.group.position.x, 0.003, hv.group.position.z); this.hoverMark.scale.setScalar((hv.radius || 0.02) + 0.014); }
     const e = this.selected;
     const show = e?.group && e.kind !== 'selfplug' && e.kind !== 'cable' && !this.hostOf(`${e.id}:ac`) && !this.drag?.plug;
-    this.ring.visible = !!show;
+    this.ring.visible = !!show && !(e?.type === 'paper' && (e.obj.quat || e.obj.props.at));
     if (!show) return;
     const r = e.radius + 0.025;
     this.ring.position.set(e.group.position.x, 0.004, e.group.position.z);
@@ -838,10 +865,54 @@ export class Bench {
     }
     if (!pick) return part ? { part, point: hit.point } : null;
     if (pick.kind === 'rotate') return { entity: this.entities.get(pick.id), rotate: true, point: hit.point };
-    if (pick.kind === 'cable') { const line = this.plugs.get(pick.key); return line ? { entity: line.owner, line, point: hit.point } : null; }
-    const plug = pick.kind === 'plug' ? this.plugs.get(pick.key) : null;
+    if (pick.kind === 'cable') { const line = this.plugs.get(pick.key); return line ? this._endInstead(line, hit.point, hits, e) || { entity: line.owner, line, point: hit.point } : null; }
+    const plug = pick.kind === 'plug' ? this._whichPlug(hits, e) || this.plugs.get(pick.key) : null;
     const entity = plug ? plug.owner : this.entities.get(pick.id);
     return { entity, plug, part, point: hit.point, object: hit.object, uv: hit.uv };
+  }
+
+  /** The connector meant, cables aside: the grab areas of neighbours overlap, so the one that is seen there wins, then the one nearest to the pointer. */
+  _whichPlug(hits, e) {
+    const near = new Set();
+    for (const h of hits) {
+      let o = h.object; while (o && !o.userData.pick) o = o.parent;
+      const pick = o?.userData.pick;
+      if (pick?.kind === 'cable') continue;
+      const plug = pick?.kind === 'plug' && this.plugs.get(pick.key);
+      if (!plug) break;                                // something solid: what is behind it is out of reach
+      if (!h.object.userData.grab) return plug;
+      near.add(plug);
+    }
+    let best = null, bd = Infinity;
+    for (const p of near) { const d = this._pxTo(p.mesh.localToWorld(new THREE.Vector3(0, 0, 0.008)), e); if (d < bd) { bd = d; best = p; } }
+    return best;
+  }
+
+  /** Screen distance from the pointer to a point in the room, in pixels. */
+  _pxTo(v, e) {
+    const s = v.clone().project(this.camera), r = this.canvas.getBoundingClientRect();
+    return Math.hypot((s.x + 1) / 2 * r.width + r.left - e.clientX, (1 - s.y) / 2 * r.height + r.top - e.clientY);
+  }
+
+  /**
+   * The pointer is on a cable. A connector is small and cables lie over it, so it wins over the cable when it is
+   * right behind it, or when the cable was hit close to its own end. Null: it is the cable that is meant.
+   */
+  _endInstead(line, point, hits, e) {
+    const first = line.owner.kind === 'cable' ? line.owner.plugs[0] : line;
+    if (this.viaOf(first).some(([x, z]) => Math.hypot(x - point.x, z - point.z) < 0.015)) return null;      // a spot it is pinned to: that is what gets dragged
+    const under = this._whichPlug(hits, e);
+    if (under) return { entity: under.owner, plug: under, point };
+    const own = line.owner, ends = (own.kind === 'cable' ? own.plugs : [line]).map(plug => ({ hit: { entity: own, plug, point }, at: plug.mesh.localToWorld(new THREE.Vector3(0, 0, 0.008)) }));
+    // An adapter in a socket is pulled out by its body: the start of its lead counts as that.
+    if (own.kind !== 'cable' && own.bodyPlug && this.hostOf(own.bodyPlug.key) && line.curve) ends.push({ hit: { entity: own, point }, at: line.curve.getPointAt(0) });
+    const length = (own.kind === 'cable' ? own.per.cable.length : line.spec?.length) || 1;
+    let best = null, bd = Infinity;
+    for (const end of ends) {
+      const d = end.at.distanceTo(point), px = this._pxTo(end.at, e);
+      if ((d < END_NEAR || px < END_PX && d < Math.min(0.12, length * 0.2)) && d < bd) { bd = d; best = end.hit; }
+    }
+    return best;
   }
 
   /** Point on the desk surface (or a plane `y` above it) under a screen position. */
@@ -902,7 +973,7 @@ export class Bench {
       this.select(h.entity);
       this.drag = { plug: h.plug, moved: false, target: null, wasConnected: !!this.conns[h.plug.key] };
     } else {
-      const p = this.deskPoint(e);
+      const p = h.entity.type === 'paper' ? null : this.deskPoint(e);
       const en = h.entity, seated = en.bodyPlug && this.hostOf(en.bodyPlug.key);
       // Dragging one of several selected objects moves them all.
       const loose = x => x.group && x.kind !== 'cable' && !(x.bodyPlug && this.hostOf(x.bodyPlug.key)) && !this.conns[`${x.id}:self`];
@@ -912,7 +983,42 @@ export class Bench {
     }
   }
 
+  /** Where a sheet of paper would go under the pointer: flat on whatever is there (desk, floor, a box), or stuck to an upright face. */
+  _paperSpot(e, en) {
+    const roots = [];
+    for (const x of this.entities.values()) if (x.group && x !== en && !this.drag?.group.some(g => g.en === x)) roots.push(x.group);
+    roots.push(this.room);
+    const ray = this._ray(e), hit = ray.intersectObjects(roots, true).find(h => h.face && h.object.visible && !h.object.material?.transparent || h.object.isMesh && h.face && h.object.material?.opacity > 0.2);
+    if (!hit) return null;
+    const n = hit.face.normal.clone().transformDirection(hit.object.matrixWorld);
+    if (n.dot(ray.ray.direction) > 0) n.negate();
+    if (n.y > 0.75) return { pos: hit.point.clone().setY(hit.point.y + 0.0008), up: true };
+    // The edge of something low (a keyboard, a board) is not a wall: the sheet goes on top of it (see _settle).
+    let own = hit.object; while (own && !own.userData.pick && own !== this.room) own = own.parent;
+    if (own && own !== this.room && (own.userData.size?.y ?? 1) < 0.15) return { pos: hit.point.clone().setY(Math.max(0, own.position.y)) };
+    if (Math.abs(n.y) > 0.6) return null;
+    n.y = 0; n.normalize();
+    const x = new THREE.Vector3(0, 1, 0).cross(n);                                 // the sheet's +Y looks out of the wall, the head of the page (-Z) up
+    const q = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, n, new THREE.Vector3(0, -1, 0)));
+    return { pos: hit.point.clone().addScaledVector(n, 0.002), quat: q.toArray() };
+  }
+  /** Let a dropped sheet rest on the highest thing under it, not in it. */
+  _settle(en) {
+    if (en.obj.quat) return;
+    const c = Math.cos(en.obj.rotY || 0), s = Math.sin(en.obj.rotY || 0), roots = [], down = new THREE.Vector3(0, -1, 0), from = new THREE.Vector3(), y0 = en.obj.pos[1];
+    for (const x of this.entities.values()) if (x.group && x !== en && x.group.position.distanceTo(en.group.position) < 0.8) roots.push(x.group);
+    let top = y0;
+    for (const a of [-0.09, -0.03, 0.03, 0.09]) for (const b of [-0.13, -0.065, 0, 0.065, 0.13]) {
+      this.raycaster.set(from.set(en.obj.pos[0] + a * c + b * s, y0 + 0.05, en.obj.pos[2] - a * s + b * c), down);
+      const hit = this.raycaster.intersectObjects(roots, true)[0];
+      if (hit && hit.point.y > top) top = hit.point.y;
+    }
+    en.obj.pos[1] = +(top + (top > y0 ? 0.0006 : 0)).toFixed(5);
+    en.group.position.y = en.obj.pos[1];
+  }
+
   _setRot(en, rot) {
+    if (en.obj.quat && en.type === 'paper') return;          // hanging on a wall: it stays upright
     en.obj.rotY = ((rot % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
     en.group.rotation.set(0, en.obj.rotY, 0);
     this.dirty = true;
@@ -969,6 +1075,16 @@ export class Bench {
     }
     if (d.entity) {
       const en = d.entity;
+      if (en.type === 'paper') {
+        const s = this._paperSpot(e, en);
+        if (!s) return;
+        delete en.obj.props.at; delete en.obj.quat;
+        en.obj.pos = s.pos.toArray(); if (s.quat) en.obj.quat = s.quat;
+        placeObject(en.group, en.obj); en.group.translateY(0.012);          // carried a little above it
+        this.api.onHint(s.quat ? '놓으면 여기에 붙습니다' : '놓으면 여기에 놓입니다 · 휠: 돌리기 · 벽이나 모니터 옆면에도 붙일 수 있습니다');
+        this._throttledMove(en); this.shadowSoon();
+        return;
+      }
       // An adapter body looks for a mains socket the same way a plug looks for a port.
       if (en.bodyPlug) {
         if (!d.candidates) { d.candidates = this._candidates(en.bodyPlug); this._showMarkers(d.candidates, true); }
@@ -1090,7 +1206,8 @@ export class Bench {
       else if (d.entity?.bodyPlug && !d.wasConnected) this._arm(d.entity.bodyPlug);
       return;
     }
-    const move = en => this.api.send('move', { id: en.id, pos: en.obj.pos, rotY: en.obj.rotY || 0 });
+    const move = en => this.api.send('move', { id: en.id, pos: en.obj.pos, rotY: en.obj.rotY || 0, ...(en.obj.quat && en.type === 'paper' ? { quat: en.obj.quat } : {}) });
+    if (d.entity?.type === 'paper') { this._settle(d.entity); placeObject(d.entity.group, d.entity.obj); this.shadowSoon(); }
     try {
       if (d.via) await this.setVia(d.via, d.list);
       else if (d.rotate) await move(d.rotate);
@@ -1135,7 +1252,7 @@ export class Bench {
     const now = performance.now();
     if (now - (this._lastMove || 0) < 80) return;
     this._lastMove = now;
-    this.api.post('move', { id: entity.id, pos: entity.obj.pos, rotY: entity.obj.rotY || 0 });
+    this.api.post('move', { id: entity.id, pos: entity.obj.pos, rotY: entity.obj.rotY || 0, ...(entity.obj.quat ? { quat: entity.obj.quat } : {}) });
   }
 
   /** Free ports this plug fits, with their world poses. */
@@ -1622,6 +1739,7 @@ function markerMaterial() {
   return new THREE.SpriteMaterial({ map: _marker, depthTest: false, transparent: true, sizeAttenuation: false, opacity: 0.45 });
 }
 
+const END_NEAR = 0.03, END_PX = 22;      // this close to its end (metres, or screen pixels when zoomed out) a cable is held by its connector
 const grabGeo = new THREE.SphereGeometry(0.015, 10, 8);
 const grabMat = new THREE.MeshBasicMaterial({ visible: false });
 const wifiMat = new THREE.LineDashedMaterial({ color: 0x4cc2ff, dashSize: 0.02, gapSize: 0.014, transparent: true, opacity: 0.85 });
