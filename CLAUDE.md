@@ -160,6 +160,7 @@ node tools/lab.mjs print <보드id> ['{"goal":"…","steps":[{"t":"제목","d":"
 | `web/js/docpages.js`, `print.js` | 가이드를 A4로 그리기 / 프린터 움직임, 종이 읽기 화면, 인쇄할 실험 고르기 |
 | `web/js/bench.js` | 3D 작업대, 케이블, 드래그 |
 | `web/js/main.js` | 정보 카드, 콘솔, 조작 모드 |
+| `web/js/card.js`, `icons.js`, `ask.js` | 정보 카드의 내용(Unity 짝: `MainCard.cs`, `MainCardParts.cs`), 선 아이콘, 확인 창. 아이콘을 고치면 `node unity/tools/export-icons.mjs` 후 Unity 빌드 |
 | `web/js/parts.js`, `chat.js`, `display.js`, `camera.js` | 부품 선반(왼쪽 패널), 채팅창, 모니터 화면, 웹캠 영상 |
 | `web/js/workstation.js` | 워크스테이션 PC 화면(터미널·시리얼·네트워크 앱), 성능 측정 패널 |
 | `web/models/*.js` | 3D 모델 (단위 m, Y가 위, `userData.ports`·`cables`) |

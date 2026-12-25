@@ -184,7 +184,7 @@ namespace BoardLab {
       root.Add(Ui.Box("card-row", Ui.Btn("선택한 보드 측정", () => {
         if (v.picked.Count == 0) { ui.Toast("측정할 보드를 선택하세요 (켜져 있는 보드만 가능)"); return; }
         foreach (var id in v.picked) { string bid = id; net.Send("benchRun", Lab.Obj("board", bid)).Then(null, e => ui.Toast($"{bid}: {e.Message}", true)); }
-      }, "primary"), Ui.Btn("기록 지우기", () => net.Send("benchClear").Then(h => { benchHistory = h as JArray ?? new JArray(); RedrawBench(); }, Fail)), v.statusL));
+      }, "primary"), Ui.Btn("기록 지우기", () => ui.Ask("측정 기록을 모두 지울까요?", "같은 실험실을 쓰는 사람 모두의 기록이 지워지고, 되돌릴 수 없습니다.", "지우기", true, () => net.Send("benchClear").Then(h => { benchHistory = h as JArray ?? new JArray(); RedrawBench(); }, Fail))), v.statusL));
       v.result = new VisualElement(); root.Add(v.result);
       var form = Ui.Box("rowx");
       v.sel = new DropdownField(new List<string> { "" }, 0); v.sel.style.width = 180;
