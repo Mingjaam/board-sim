@@ -84,6 +84,17 @@ namespace BoardLab {
             case "send": { bool done = false; net.Send(a[1], JObject.Parse(string.Join(" ", a.Skip(2)))).Then(r => { T($"send {a[1]} -> {r?.ToString(Newtonsoft.Json.Formatting.None)}"); done = true; }, e => { T($"send {a[1]} failed {e.Message}"); done = true; }); sub = Until(() => done); break; }
             case "select": bench.Select(bench.entities[a[1]]); break;
             case "deselect": bench.Select(null); break;
+            case "act": Act(a[1], bench.entities[a[2]]); break;                                                              // act <what> <id>: as if the card's button was pressed
+            case "press": {                                                                                                  // press <label>: click the button that says this
+              string want = string.Join(" ", a.Skip(1)); var b = ui.root.Query<Button>().ToList().LastOrDefault(x => Seen(x) && (x.text == want || x.Query<Label>().ToList().Any(l => l.text.Replace("<b>", "").Replace("</b>", "") == want)));
+              if (b == null) { T("press: no button " + want); break; }
+              using (var ev = NavigationSubmitEvent.GetPooled()) { ev.target = b; b.SendEvent(ev); }
+              T("pressed " + want); break;
+            }
+            case "folds": foreach (var f in new[] { "conn", "more", "how", "prep" }) if (a[1] == "on") openFolds.Add(f); else openFolds.Remove(f); break;
+            case "scroll": cardScroll.scrollOffset = new Vector2(0, Num(a[1])); break;
+            case "cards": sub = CheckCards(); break;
+            case "ui": T($"ui dialog {ui.DialogOpen} control {control != null} drawer {drawerOn} menu {ui.MenuOpen} card {Seen(card)} scroll {cardScroll.scrollOffset.y:F0} | " + string.Join(" ", new[] { ("card", card), ("dock", ui.dock), ("drawer", drawer), ("chat", chat) }.Where(x => Seen(x.Item2)).Select(x => $"{x.Item1} {x.Item2.worldBound.x:F0},{x.Item2.worldBound.y:F0} {x.Item2.worldBound.width:F0}x{x.Item2.worldBound.height:F0}")) + $" of {ui.root.worldBound.width:F0}x{ui.root.worldBound.height:F0}"); break;
             case "tidy": SetTidy(a[1] == "on", false); break;
             case "shelf": SetShelf(a[1] == "on"); break;
             case "console": OpenConsole(a[1]); break;
@@ -118,6 +129,22 @@ namespace BoardLab {
       }
       T("done");
       Application.Quit();
+    }
+    static bool Seen(VisualElement e) { for (; e != null; e = e.parent) if (e.resolvedStyle.display == DisplayStyle.None) return false; return true; }
+    /// Open the card of everything on the bench and look for broken text and parts that stick out.
+    IEnumerator CheckCards() {
+      int n = 0, bad = 0;
+      foreach (var e in bench.entities.Values.ToList()) {
+        cardHover = false; bench.Select(e); yield return null; yield return null; n++;
+        string why = !Seen(card) ? "no card" : null; float right = cardScroll.contentViewport.worldBound.xMax + 0.6f;
+        foreach (var l in card.Query<TextElement>().ToList()) {
+          if (!Seen(l)) continue;
+          if (l.text.Contains("NaN") || l.text.Contains("Newtonsoft") || l.text.Contains("System.")) why = "text " + l.text;
+          if (cardBody.Contains(l) && l.worldBound.xMax > right) why = $"sticks out {l.worldBound.xMax - right:F0}: {l.text}";
+        }
+        if (why != null) { bad++; T($"card {e.id}: {why}"); }
+      }
+      T($"cards {n} bad {bad}");
     }
     static IEnumerator Wait(float s) { yield return new WaitForSeconds(s); }
     static IEnumerator Until(Func<bool> f) { float t = Time.realtimeSinceStartup; while (!f() && Time.realtimeSinceStartup - t < 15) yield return null; }

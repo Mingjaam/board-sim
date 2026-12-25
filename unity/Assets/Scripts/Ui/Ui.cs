@@ -66,6 +66,7 @@ namespace BoardLab {
 
       SetHint("");
       WireView();
+      root.RegisterCallback<GeometryChangedEvent>(_ => root.EnableInClassList("narrow", root.resolvedStyle.width < 1180));
       // A click anywhere outside the menu closes it.
       root.RegisterCallback<PointerDownEvent>(ev => { if (MenuOpen && !ctx.Contains(ev.target as VisualElement)) Show(ctx, false); }, TrickleDown.TrickleDown);
     }
@@ -125,6 +126,20 @@ namespace BoardLab {
       if (cls != null) foreach (var c in cls.Split(' ')) if (c.Length > 0) l.AddToClassList(c);
       return l;
     }
+    /// A line icon (Resources/Ui/icons, drawn from web/js/icons.js), tinted by the style sheet or by `tint`.
+    public static VisualElement Icon(string name, string cls = null, Color? tint = null) {
+      var e = new VisualElement { pickingMode = PickingMode.Ignore }; e.AddToClassList("ic");
+      if (cls != null) e.AddToClassList(cls);
+      e.style.backgroundImage = Resources.Load<Texture2D>("Ui/icons/" + name);
+      if (tint != null) e.style.unityBackgroundImageTintColor = tint.Value;
+      return e;
+    }
+    /// A button showing an icon and a label.
+    public static Button IconBtn(string icon, string label, Action click, string cls = null) {
+      var b = Btn("", click, cls); b.AddToClassList("icb"); b.Add(Icon(icon));
+      if (!string.IsNullOrEmpty(label)) { var l = Lbl(label); l.pickingMode = PickingMode.Ignore; b.Add(l); }
+      return b;
+    }
     public static VisualElement Box(string cls, params VisualElement[] kids) {
       var e = new VisualElement();
       if (cls != null) foreach (var c in cls.Split(' ')) if (c.Length > 0) e.AddToClassList(c);
@@ -152,7 +167,9 @@ namespace BoardLab {
     }
 
     public void MakeDraggable(VisualElement el, VisualElement handle, string key) {
+      bool placed = false;
       void Place(float x, float y) {
+        placed = true;
         float w = root.resolvedStyle.width, h = root.resolvedStyle.height;
         el.style.left = Mathf.Clamp(x, 0, Mathf.Max(0, w - 60)); el.style.top = Mathf.Clamp(y, 0, Mathf.Max(0, h - 40));
         el.style.right = StyleKeyword.Auto; el.style.bottom = StyleKeyword.Auto; el.style.translate = new Translate(0, 0);
@@ -160,6 +177,15 @@ namespace BoardLab {
       var saved = Lab.Get("lab.pos." + key);
       if (saved != null) { var p = saved.Split(','); if (p.Length == 2 && float.TryParse(p[0], out var sx) && float.TryParse(p[1], out var sy)) el.schedule.Execute(() => Place(sx, sy)); }
       bool dragging = false; Vector2 off = default;
+      // Keep a moved panel on the page: when the window shrinks, and when the panel itself grows.
+      void Keep(GeometryChangedEvent _) {
+        if (!placed || dragging || el.panel == null || el.style.display == DisplayStyle.None) return;
+        float w = root.resolvedStyle.width, h = root.resolvedStyle.height; var r = el.layout; if (float.IsNaN(r.width) || r.width < 1) return;
+        float x = Mathf.Clamp(r.x, 0, Mathf.Max(0, w - r.width)), y = Mathf.Clamp(r.y, 0, Mathf.Max(0, h - r.height - 60));          // and clear of the tool bar
+        if (Mathf.Abs(x - r.x) > 1 || Mathf.Abs(y - r.y) > 1) Place(x, y);
+      }
+      el.RegisterCallback<GeometryChangedEvent>(Keep); root.RegisterCallback<GeometryChangedEvent>(Keep);
+      el.RegisterCallback<DetachFromPanelEvent>(_ => root.UnregisterCallback<GeometryChangedEvent>(Keep));
       handle.RegisterCallback<PointerDownEvent>(ev => {
         if (ev.button != 0 || ev.target is Button) return;
         dragging = true; off = (Vector2)ev.position - new Vector2(el.worldBound.x, el.worldBound.y);
@@ -204,10 +230,13 @@ namespace BoardLab {
     }
 
     // ---------------------------------------------------------------- feedback
-    public void Toast(string msg, bool bad = false) {
-      var el = new Label(msg); el.AddToClassList("toast"); if (bad) el.AddToClassList("bad"); el.pickingMode = PickingMode.Ignore;
+    public void Toast(string msg, bool bad = false) => Toast(msg, bad, null, null);
+    public void Toast(string msg, bool bad, string action, Action fn) {
+      var text = new Label(msg) { pickingMode = PickingMode.Ignore };
+      var el = Box("toast", text); if (bad) el.AddToClassList("bad"); el.pickingMode = PickingMode.Ignore;
+      if (action != null) el.Add(Btn(action, () => { el.RemoveFromHierarchy(); fn(); }));
       toasts.Add(el);
-      el.schedule.Execute(() => el.RemoveFromHierarchy()).StartingIn(bad ? 6000 : 3500);
+      el.schedule.Execute(() => el.RemoveFromHierarchy()).StartingIn(action != null ? 8000 : bad ? 6000 : 3500);
     }
 
     public void Hover(string title, string desc, string extra, float px, float py) {
@@ -253,10 +282,14 @@ namespace BoardLab {
 
     // ------------------------------------------------------------ context menu
     public void Menu(List<(string label, string key, Action fn)> items, float px, float py) {
+      var l = new List<(string, string, Action, string, string)>(); foreach (var it in items) l.Add((it.label, it.key, it.fn, "print", null));
+      Menu(l, px, py);
+    }
+    public void Menu(List<(string label, string key, Action fn, string icon, string cls)> items, float px, float py) {
       ctx.Clear();
       foreach (var it in items) {
-        var row = new VisualElement(); row.AddToClassList("ctx-item");
-        row.Add(new Label(it.label)); var k = new Label(it.key ?? ""); k.AddToClassList("key"); row.Add(k);
+        var row = new VisualElement(); row.AddToClassList("ctx-item"); if (it.cls != null) row.AddToClassList(it.cls);
+        row.Add(Icon(it.icon)); row.Add(Lbl(it.label, "grow")); var k = new Label(it.key ?? ""); k.AddToClassList("key"); row.Add(k);
         var fn = it.fn;
         row.RegisterCallback<PointerUpEvent>(ev => { Show(ctx, false); fn(); ev.StopPropagation(); });
         ctx.Add(row);
@@ -278,12 +311,25 @@ namespace BoardLab {
       dlg.Add(Lbl(title, "h2"));
       var scroll = new ScrollView(ScrollViewMode.Vertical); dlg.Add(scroll);
       fill(scroll.contentContainer);
-      var foot = Box("rowx"); foot.style.marginTop = 10; foot.Add(Btn("닫기", () => back.RemoveFromHierarchy(), null)); dlg.Add(foot);
+      var foot = Box("dialog-foot"); foot.Add(Btn("닫기", () => back.RemoveFromHierarchy(), null)); dlg.Add(foot);
       back.Add(dlg);
       back.RegisterCallback<PointerDownEvent>(ev => { if (ev.target == back) back.RemoveFromHierarchy(); });
       top.Add(back);
       return back;
     }
+
+    /// Ask before something that is hard to take back or that everyone at this desk would notice.
+    public void Ask(string title, string text, string ok, bool danger, Action yes) {
+      var back = new VisualElement(); back.AddToClassList("dialog-back");
+      var dlg = Box("dialog ask", Lbl(Esc(title), "h2"), Lbl(Esc(text), "ask-text"),
+        Box("dialog-foot", Btn("취소", () => back.RemoveFromHierarchy()), Btn(ok, () => { back.RemoveFromHierarchy(); yes(); }, danger ? "danger" : "primary")));
+      back.Add(dlg);
+      back.RegisterCallback<PointerDownEvent>(ev => { if (ev.target == back) back.RemoveFromHierarchy(); });
+      top.Add(back);
+    }
+    VisualElement TopDialog { get { for (int i = top.childCount - 1; i >= 0; i--) if (top[i].ClassListContains("dialog-back")) return top[i]; return null; } }
+    public bool DialogOpen => TopDialog != null;
+    public void CloseDialog() => TopDialog?.RemoveFromHierarchy();
 
     /// True while the keyboard belongs to a text box or a terminal.
     public bool Typing {

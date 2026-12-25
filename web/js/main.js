@@ -12,6 +12,9 @@ import { PartsShelf } from './parts.js';
 import { initWorkstation } from './workstation.js';
 import { initChat } from './chat.js';
 import { initPrint } from './print.js';
+import { describe, STATE_LABEL, alertBox, PLUG_KO, acts, btn, facts, dot, toggle, select, fold, code, note as hint } from './card.js';
+import { icon, face } from './icons.js';
+import { ask } from './ask.js';
 import { clampToDesk } from '/models/room.js';
 import * as THREE from 'three';
 
@@ -22,14 +25,14 @@ const clamp = (n, lo, hi) => Math.min(hi, Math.max(lo, n));
 const catalog = await (await fetch('/api/catalog')).json();
 
 // ---------------------------------------------------------------- feedback
-function toast(msg, bad = false) {
+function toast(msg, bad = false, action = null) {
   const el = document.createElement('div');
   el.className = 'toast' + (bad ? ' bad' : '');
   el.textContent = msg;
+  if (action) { const b = document.createElement('button'); b.type = 'button'; b.textContent = action.label; b.onclick = () => { el.remove(); action.fn(); }; el.appendChild(b); }
   $('#toasts').appendChild(el);
-  setTimeout(() => el.remove(), bad ? 6000 : 3500);
+  setTimeout(() => el.remove(), action ? 8000 : bad ? 6000 : 3500);
 }
-
 const tooltip = $('#tooltip');
 function showHover(info, x, y) {
   if (!info || !$('#ctx').hidden) { tooltip.hidden = true; return; }
@@ -47,6 +50,15 @@ function makeDraggable(el, handle, key) {
     el.style.right = 'auto'; el.style.bottom = 'auto';
   };
   try { const s = JSON.parse(localStorage.getItem(`lab.pos.${key}`)); if (s) place(s[0], s[1]); } catch { /* default position */ }
+  // Keep a moved panel on the page: when the window shrinks, and when the panel itself grows.
+  const keep = () => {
+    if (!el.isConnected) { removeEventListener('resize', keep); size.disconnect(); return; }
+    if (el.hidden || el.style.left === '' || el.style.left === 'auto') return;
+    const r = el.getBoundingClientRect(), x = clamp(r.left, 0, Math.max(0, innerWidth - r.width)), y = clamp(r.top, 0, Math.max(0, innerHeight - r.height - 64));          // and clear of the tool bar
+    if (Math.abs(x - r.left) > 1 || Math.abs(y - r.top) > 1) place(x, y);
+  };
+  const size = new ResizeObserver(keep); size.observe(el);
+  addEventListener('resize', keep);
   handle.addEventListener('pointerdown', e => {
     if (e.target.closest('button')) return;
     const r = el.getBoundingClientRect(), dx = e.clientX - r.left, dy = e.clientY - r.top;
@@ -205,37 +217,38 @@ setShelf(localStorage.getItem('lab.parts') !== '0');
 const menu = $('#ctx');
 function openMenu(h, x, y) {
   const e = h?.entity, items = [];
-  const add = (label, fn, key = '') => items.push({ label, fn, key });
+  const add = (label, fn, key = '', ic = '', cls = '') => items.push({ label, fn, key, ic, cls });
   if (e) {
     if (!bench.sel.has(e)) bench.select(e);
     const role = e.per?.role;
-    if (h.plug && bench.conns[h.plug.key]) add('뽑기', () => net.send('disconnect', { plug: h.plug.key }).catch(fail), '더블클릭');
-    if (h.line && bench.viaOf(h.line.owner.kind === 'cable' ? h.line.owner.plugs[0] : h.line).length) add('선 원래대로 펴기', () => bench.setVia(h.line, []), '더블클릭');
+    if (h.plug && bench.conns[h.plug.key]) add('뽑기', () => net.send('disconnect', { plug: h.plug.key }).catch(fail), '더블클릭', 'unplug');
+    if (h.line && bench.viaOf(h.line.owner.kind === 'cable' ? h.line.owner.plugs[0] : h.line).length) add('선 원래대로 펴기', () => bench.setVia(h.line, []), '더블클릭', 'link');
     if (e.board) {
-      add('콘솔 열기', () => openConsole(e.id), '더블클릭');
-      add('전원 버튼 누르기', () => act('power', e));
-      if (liveInfo[e.id]) add(e.obj.props.gui ? '데스크톱 화면 끄기 (텍스트 콘솔)' : '데스크톱 화면 켜기 (GUI)', () => act('gui', e));
-      add('이 실험 가이드 인쇄', () => print.openPicker(null, e.id));
-      add('성능 측정', () => ws.openBench(e.id));
+      add('콘솔 열기', () => openConsole(e.id), '더블클릭', 'terminal');
+      if (bench.status[e.id]?.state === 'running') add('화면 보기', () => openScreen(e), '', 'screen');
+      if (boardOn(e) || bench.status[e.id]?.state === 'halted') add(boardOn(e) ? '전원 끄기' : '다시 켜기', () => act('power', e), '', 'power');
+      if (liveInfo[e.id]) add(e.obj.props.gui ? '데스크톱 화면 끄기' : '데스크톱 화면 켜기', () => act('gui', e), '', 'layout');
+      add('이 실험 가이드 인쇄', () => print.openPicker(null, e.id), '', 'print');
+      add('성능 측정', () => ws.openBench(e.id), '', 'gauge');
     }
-    if (role === 'printer') add('가이드 인쇄…', () => print.openPicker(e.id), '더블클릭');
-    if (role === 'paper') { add('들고 읽기', () => print.read(e), '더블클릭'); add('PDF로 저장', () => { location.href = `/api/doc/${e.obj.props.doc}.pdf?save=1`; }); }
-    if (role === 'display') { add(ws.pcOf(e) ? 'PC 화면 열기' : '이 화면 앞에 앉기', () => bench.api.onActivate(e), '더블클릭'); if (!ws.pcOf(e)) add('큰 창으로 보기', () => act('popout', e)); }
-    if (role === 'pc') add('PC 화면 열기', () => ws.openPC(e), '더블클릭');
-    if (role === 'power-strip') add(e.obj.props.on === false ? '스위치 켜기' : '스위치 끄기', () => act('switch', e), '더블클릭');
-    if (isCamera(e)) add('보드 모니터에 영상 띄우기', () => act('camview', e));
-    if (e.kind !== 'cable' && e.kind !== 'selfplug') add('90° 돌리기', () => bench.rotateSelected(90), 'R');
-    add('가까이 보기', () => bench.focus(e), 'F');
-    add('복제', duplicate, 'Ctrl+D');
-    add(bench.sel.size > 1 ? `${bench.sel.size}개 치우기` : '치우기', () => act('remove', e), 'Del');
+    if (role === 'printer') add('가이드 인쇄…', () => print.openPicker(e.id), '더블클릭', 'print');
+    if (role === 'paper') { add('들고 읽기', () => print.read(e), '더블클릭', 'paper'); add('PDF로 저장', () => { location.href = `/api/doc/${e.obj.props.doc}.pdf?save=1`; }, '', 'download'); }
+    if (role === 'display') { add(ws.pcOf(e) ? 'PC 화면 열기' : '이 화면 조작하기', () => bench.api.onActivate(e), '더블클릭', 'screen'); if (!ws.pcOf(e)) add('큰 창으로 보기', () => act('popout', e), '', 'focus'); }
+    if (role === 'pc') add('PC 화면 열기', () => ws.openPC(e), '더블클릭', 'pc');
+    if (role === 'power-strip') add(e.obj.props.on === false ? '스위치 켜기' : '스위치 끄기', () => act('switch', e), '더블클릭', 'power');
+    if (isCamera(e)) add('보드 모니터에 영상 띄우기', () => act('camview', e), '', 'screen');
+    if (e.kind !== 'cable' && e.kind !== 'selfplug') add('90° 돌리기', () => bench.rotateSelected(90), 'R', 'rotate');
+    add('가까이 보기', () => bench.focus(e), 'F', 'focus');
+    add('복제', duplicate, 'Ctrl+D', 'copy');
+    add(bench.sel.size > 1 ? `${bench.sel.size}개 치우기` : '치우기', () => act('remove', e), 'Del', 'trash', 'danger');
   } else {
     const p = bench.deskPoint({ clientX: x, clientY: y });
-    add('부품 추가…', () => setShelf(true, true), 'Tab');
-    add(bench.tidy ? '선 정리 끄기' : '선 정리 켜기', () => setTidy(!bench.tidy), 'G');
-    if (p) add('여기를 화면 가운데로', () => bench.flyTo(bench.camera.position.clone().add(p.clone().sub(bench.controls.target)), p, 400));
-    add('되돌리기', () => $('#btn-undo').click(), 'Ctrl+Z');
+    add('부품 추가…', () => setShelf(true, true), 'Tab', 'plus');
+    add(bench.tidy ? '선 정리 끄기' : '선 정리 켜기', () => setTidy(!bench.tidy), 'G', 'tidy');
+    if (p) add('여기를 화면 가운데로', () => bench.flyTo(bench.camera.position.clone().add(p.clone().sub(bench.controls.target)), p, 400), '', 'focus');
+    add('되돌리기', () => $('#btn-undo').click(), 'Ctrl+Z', 'undo');
   }
-  menu.innerHTML = items.map((it, i) => `<button type="button" data-i="${i}">${esc(it.label)}<kbd>${esc(it.key)}</kbd></button>`).join('');
+  menu.innerHTML = items.map((it, i) => `<button type="button" data-i="${i}" class="${it.cls}">${icon(it.ic || 'cube')}<span>${esc(it.label)}</span><kbd>${esc(it.key)}</kbd></button>`).join('');
   menu.hidden = false; tooltip.hidden = true;
   menu.style.left = Math.min(x, innerWidth - menu.offsetWidth - 8) + 'px';
   menu.style.top = Math.min(y, innerHeight - menu.offsetHeight - 8) + 'px';
@@ -245,14 +258,12 @@ addEventListener('pointerdown', e => { if (!menu.hidden && !menu.contains(e.targ
 menu.addEventListener('contextmenu', e => e.preventDefault());
 
 // ---------------------------------------------------------------- info card
-const STATE_LABEL = { off: '꺼짐', nosd: 'SD 카드 없음', starting: '전원 켜는 중', booting: '부팅 중', running: '실행 중', halted: '종료됨', error: '오류' };
 const nameOf = e => e.board?.short ? `${e.board.short} (${e.id})` : `${e.per?.title || e.type}`;
 const gpio = {};
 const pwm = {};           // board id -> { pin: [frequency, duty %] } reported by the GPIO library
 const oled = {};          // board id -> picture of its SSD1306 display (base64, 1 bit per pixel)
 let inet = [];            // routers that have an internet uplink          // board id -> { out, dir } of its header GPIO lines
 const isCamera = e => ['usb-camera', 'csi-camera'].includes(e?.per?.role);
-const slider = (prop, min, max, step, value, unit) => `<input data-prop="${prop}" data-unit="${unit}" type="range" min="${min}" max="${max}" step="${step}" value="${value}"> <span>${value} ${unit}</span>`;
 makeDraggable($('#card'), $('#card header'), 'card');
 // Live picture in a webcam's card.
 setInterval(() => {
@@ -263,120 +274,66 @@ $('#card-close').onclick = () => bench.select(null);
 
 /** Where each of this object's plugs is, and what is in each of its ports. */
 function connectionRows(e) {
-  const rows = [];
+  const rows = [], plugName = t => PLUG_KO[t] || t;
   for (const p of [...e.plugs, ...(e.bodyPlug ? [e.bodyPlug] : [])]) {
     const h = bench.hostOf(p.key);
-    const label = p.body ? '콘센트' : e.kind === 'cable' ? `끝 ${p.cable.toUpperCase()}` : e.kind === 'selfplug' ? '꽂힌 곳' : `${p.type}`;
-    if (h) rows.push([label, `${esc(nameOf(h.host))} · ${esc(h.port.label)} <button class="mini" data-unplug="${esc(p.key)}">뽑기</button>`]);
+    const label = p.body ? '콘센트' : e.kind === 'cable' ? `한쪽 끝 ${p.cable.toUpperCase()}` : e.kind === 'selfplug' ? '꽂힌 곳' : plugName(p.type);
+    if (h) rows.push({ label, on: true, html: `<span>${esc(nameOf(h.host))}<small>${esc(h.port.label)}</small></span><button type="button" class="mini" data-unplug="${esc(p.key)}">뽑기</button>` });
     else {
       // Not plugged in: offer every port it fits, so it can be connected without dragging.
       const c = bench._candidates(p);
-      rows.push([label, c.length ? `<select data-plug="${esc(p.key)}"><option value="">꽂을 곳 선택…</option>${c.map(x => `<option value="${esc(x.entity.id)}|${esc(x.port.id)}">${esc(nameOf(x.entity))} · ${esc(x.port.label)}</option>`).join('')}</select>` : '안 꽂힘 (맞는 빈 포트 없음)']);
+      rows.push({ label, on: false, html: c.length ? `<select data-plug="${esc(p.key)}"><option value="">꽂을 곳 선택…</option>${c.map(x => `<option value="${esc(x.entity.id)}|${esc(x.port.id)}">${esc(nameOf(x.entity))} · ${esc(x.port.label)}</option>`).join('')}</select>` : '<span class="muted">꽂을 수 있는 빈 단자가 없습니다</span>' });
     }
   }
   for (const port of e.ports) {
     const who = bench.plugs.get(bench.occupant(e.id, port.id))?.owner;
-    if (who) rows.push([port.label, esc(who.per?.title || who.id)]);
+    if (who) rows.push({ label: port.label, on: true, html: `<span>${esc(who.per?.title || who.id)}</span>` });
   }
   return rows;
 }
-const table = rows => `<table>${rows.map(([k, v]) => `<tr><td>${esc(k)}</td><td>${v}</td></tr>`).join('')}</table>`;
 
+const openFolds = new Set();      // folded parts the user has opened; they stay open for the next object too
+let cardStale = false, cardHtml = '';
+const cardBusy = () => { const c = $('#card'), a = document.activeElement; return c.matches(':hover') || (c.contains(a) && /^(INPUT|SELECT)$/.test(a.tagName)); };
+const cardRest = () => setTimeout(() => { if (cardStale && bench.selected && !cardBusy()) renderCard(bench.selected); }, 60);
+$('#card').addEventListener('pointerleave', cardRest);
+$('#card').addEventListener('focusout', cardRest);
+const cardContext = { bench, catalog, liveInfo, pinOfLine: PIN_OF_LINE, pc: e => ws.state(e.id), pcOf: e => ws.pcOf(e), sourceOf: e => displays.sourceOf(e), arm: e => arms[e.id] || {}, armHtml: e => armCard(e) };
 function renderCard(e) {
   const card = $('#card');
-  if (!e) { card.hidden = true; return; }
+  if (!e) { card.hidden = true; cardStale = false; return; }
+  const head = (ic, color, title, sub, state) => {
+    $('#card-face').innerHTML = icon(ic); card.style.setProperty('--tone', color);
+    $('#card-title').textContent = title; $('#card-sub').textContent = sub;
+    const st = $('#card-state'); st.hidden = !state; if (state) { st.className = `state ${state[0]}`; st.lastElementChild.textContent = state[1]; }
+  };
   if (bench.sel.size > 1) {
-    card.hidden = false; card.dataset.id = '';
-    $('#card-title').textContent = `${bench.sel.size}개 선택됨`;
-    $('#card-body').innerHTML = '<p class="muted">하나를 끌면 함께 움직입니다.</p><div class="row"><button data-act="dup">복제</button><button data-act="remove">모두 치우기</button></div>';
+    card.hidden = false; card.dataset.id = ''; cardStale = false; cardHtml = '';
+    head('cube', '#7dd3fc', `${bench.sel.size}개 선택됨`, '하나를 끌면 함께 움직입니다', null);
+    $('#card-body').innerHTML = acts(btn('data-act="dup"', 'copy', '모두 복제'), btn('data-act="remove"', 'trash', '모두 치우기', 'danger')) + '<p></p>';
     $('#card-body').querySelectorAll('[data-act]').forEach(b => { b.onclick = () => act(b.dataset.act, e); });
     return;
   }
-  // Do not rebuild under the pointer: it would eat clicks and reset sliders.
-  if (!card.hidden && card.dataset.id === e.id && card.matches(':hover')) return;
-  card.hidden = false; card.dataset.id = e.id;
-  $('#card-title').textContent = e.board?.short || e.per?.title || e.type;
-  const conn = connectionRows(e);
-  let html = '';
-  if (e.board) {
-    const b = e.board, st = bench.status[e.id] || { state: 'off', msg: '' }, o0 = e.obj;
-    const i = st.state === 'running' ? liveInfo[e.id] : null;
-    html += `<p><span class="state ${st.state}">${STATE_LABEL[st.state] || st.state}</span> <span class="muted">${esc(e.id)}</span></p>`;
-    if (st.why?.length) html += `<p class="muted">켜려면: ${esc(st.why.join(', '))}</p>`;
-    else if (st.msg) html += `<p class="muted">${esc(st.msg)}</p>`;
-    if (!b.imageReady) html += '<p class="muted">이 보드의 OS 이미지가 아직 없습니다.</p>';
-    const rows = [['계정', `<code>${esc(b.user)}</code> / <code>${esc(b.password)}</code>`]];
-    if (i) rows.unshift(['이름', `<code>${esc(i.hostname)}</code>`], ['eth0', esc((i.ifaces.eth0 || []).join(', ') || (i.links?.eth0 ? '주소 없음' : '케이블 없음'))], ['부하', `${i.load.toFixed(2)} / ${i.ncpu}코어 · 메모리 ${i.memTotalMB - i.memAvailMB}/${i.memTotalMB} MB`]);
-    if (i?.wifi) rows.push(['Wi-Fi', i.wifi.ssid ? `${esc(i.wifi.ssid)} · ${esc((i.ifaces.wlan0 || []).join(', ') || '주소 없음')}` : '연결 안 됨 (wlan0)']);
-    if (i?.bt) rows.push(['블루투스', '<code>hci0</code> 사용 가능']);
-    if (i) rows.push(['인터넷', i.inet ? '연결됨 (공유기 경유)' : '없음 — 공유기 WAN을 인터넷 단자에 연결해야 함']);
-    if (i?.i2c?.length) rows.push(['I2C', i.i2c.map(a => '<code>0x' + a.toString(16) + '</code>').join(' ') + ' (버스 1)']);
-    html += table(rows);
-    if (i?.wifi) for (const r of bench.entities.values()) if (r.per?.role === 'router' && r.obj.props.ssid !== i.wifi.ssid) html += `<div class="row"><button data-wifi="${esc(r.id)}">Wi-Fi 연결: ${esc(r.obj.props.ssid)}</button></div>`;
-    html += `<div class="row"><button data-act="power">전원 버튼</button><button data-act="console">콘솔</button><button data-act="bench">성능 측정</button><button data-act="guide">가이드 인쇄</button><button data-act="focus">가까이</button></div>`;
-    // Text console or desktop on the board's screen.
-    if (i) html += `<div class="row"><button data-act="gui" class="${o0.props.gui ? '' : 'primary'}">${o0.props.gui ? '데스크톱 끄기 (텍스트 콘솔로)' : '데스크톱 화면 켜기 (GUI)'}</button></div>${o0.props.gui ? '<p class="muted">모니터에 데스크톱이 나옵니다. 바탕화면의 <b>YOLO Detect</b> 를 더블클릭하면 웹캠 물체 인식이 시작됩니다 (웹캠을 보드에 꽂아 두세요).</p>' : ''}`;
-    if (i && !i.guiAvailable) html += `<p class="muted">${o0.props.gui ? '이 SD 카드에 데스크톱을 설치하는 중입니다. 10~20분 걸리고, 끝나면 화면이 저절로 바뀝니다.' : '이 SD 카드에는 데스크톱(GUI)이 아직 없습니다. 켜면 먼저 설치합니다(10~20분).'}</p>`;
-    if (o0.props.gui && o0.props.exp) html += '<p class="muted">실험 화면(상태판·그래프·로그 터미널)이 데스크톱에 뜹니다. 모니터를 두 대 달면(Jetson은 HDMI와 DP, RDK X5는 USB-HDMI 어댑터) 화면이 둘로 나뉩니다.</p>';
-    html += `<div class="row"><button data-act="accel" class="${o0.props.accel ? '' : 'primary'}">${o0.props.accel ? `${esc(b.accelName)} 가속 끄기` : `${esc(b.accelName)} 가속 켜기`}</button></div>${o0.props.accel ? `<p class="muted">YOLO 등 추론을 서버의 가속기가 대신 수행합니다 (실물의 ${esc(b.accelName)} 자리). 끄면 보드 CPU로 느리게 실행됩니다.</p>` : ''}`;
-    // The experiment this board starts by itself after booting.
-    html += table([['자동 실험', `<select data-exp><option value="">없음</option>${Object.entries(catalog.experiments || {}).map(([k, v]) => `<option value="${esc(k)}" ${o0.props.exp === k ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select>`]]);
-    html += `<details><summary>자세히</summary>
-      ${st.ssh ? `<h4>SSH</h4><code>ssh -p ${st.ssh} ${esc(b.user)}@127.0.0.1</code>` : ''}
-      ${i?.usb.length ? `<h4>인식된 USB 장치</h4>${i.usb.map(esc).join('<br>')}` : ''}
-      ${conn.length ? `<h4>연결</h4>${table(conn)}` : ''}
-      <h4>실제 보드 사양</h4>${table(b.specs.map(([k, v]) => [k, esc(v)]))}
-      <h4>이 시뮬레이터에서의 재현</h4>${table(b.emulation.map(([k, v]) => [k, esc(v)]))}
-    </details>`;
-  } else {
-    const p = e.per, o = e.obj;
-    if (p.role === 'bootdisk') html += table([['담긴 OS', esc(catalog.boards[o.props.image]?.osName)], ['대상 보드', esc(catalog.boards[o.props.image]?.short)], ['호스트 이름', `<code>${esc(o.props.hostname)}</code>`]]);
-    if (p.role === 'power-strip') html += `<p><span class="state ${o.props.on === false ? 'off' : 'running'}">${o.props.on === false ? '스위치 꺼짐' : '스위치 켜짐'}</span></p><div class="row"><button data-act="switch" class="primary">${o.props.on === false ? '켜기' : '끄기'}</button></div>`;
-    if (p.role === 'printer') html += '<p class="muted">책상 위 실험을 실물로 만들기 위한 준비물·배선·설치 순서를 A4로 인쇄합니다. 켜진 PC에 USB로 연결되어 있어야 합니다.</p><div class="row"><button data-act="guide" class="primary">가이드 인쇄…</button></div>';
-    if (p.role === 'paper') html += `<p><b>${esc(o.props.title)}</b> <span class="muted">A4 ${o.props.pages}장</span></p><p class="muted">끌어서 아무 데나 놓거나 벽에 붙일 수 있습니다.</p><div class="row"><button data-act="read" class="primary">들고 읽기</button><a class="btn" href="/api/doc/${esc(o.props.doc)}.pdf?save=1">PDF로 저장</a></div>`;
-    if (o.type === 'custom') html += `<p><b>${esc(o.props.name)}</b></p><p class="muted">${esc(o.props.desc || '')}</p><p class="muted">Claude에게 "색을 바꿔 줘"처럼 말하면 고칠 수 있습니다.</p>`;
-    if (p.role === 'power') html += `<p class="muted">본체를 멀티탭에 끌어다 꽂아야 전기가 들어옵니다.</p>`;
-    if (p.role === 'display') html += ws.pcOf(e) ? `<div class="row"><button data-act="pc" class="primary">PC 화면 열기</button></div>` : `<div class="row"><button data-act="control" class="primary">이 화면 앞에 앉기</button><button data-act="popout">큰 창으로 보기</button></div>`;
-    if (p.role === 'pc') {
-      const s = ws.state(e.id) || { on: false, boards: [], serial: [] };
-      html += `<p><span class="state ${s.on ? 'running' : 'off'}">${s.on ? '켜짐' : '꺼짐'}</span></p>` + table([['네트워크', s.boards.length ? s.boards.map(r => esc(liveInfo[r.board]?.hostname || r.board)).join(', ') + ' 에 닿음' : '연결된 보드 없음'], ['시리얼', s.serial.length ? `${s.serial.length}개 케이블` : '없음']]);
-      html += `<div class="row"><button data-act="pc" class="primary">PC 화면 열기</button></div><p class="muted">전원 코드는 멀티탭에, 모니터 HDMI는 PC 뒤쪽에, 랜 케이블은 공유기·스위치·보드에 연결합니다. 실제 Windows가 아니라 터미널(SSH)·시리얼 모니터·성능 측정 앱이 있는 가상 PC입니다.</p>`;
-    }
-    if (isCamera(e)) html += `<img id="cam-preview" alt="카메라가 보는 장면"><p class="muted">${o.props.real ? '내 실제 웹캠 영상입니다.' : '카메라가 지금 보고 있는 장면(3D 책상)입니다.'} 보드에서는 <code>/dev/video0</code> 으로 들어옵니다.</p><div class="row"><button data-act="realcam" class="${o.props.real ? '' : 'primary'}">${o.props.real ? '3D 장면으로 되돌리기' : '내 실제 웹캠 영상 쓰기'}</button></div>${o.props.real && cameras.realError ? `<p class="muted" style="color:var(--warn)">${esc(cameras.realError)}${location.protocol === 'https:' ? '' : ` <a href="https://${location.hostname}:8443/" style="color:var(--accent)">https://${location.hostname}:8443</a> (처음 한 번 인증서 경고에서 "고급 → 계속")`}</p>` : ''}<div class="row"><button data-act="camview" class="primary">보드 모니터에 띄우기</button><button data-act="camstop">끄기</button></div>`;
-    if (p.role === 'eth-cable') html += table([
-      ['지연', `<input data-prop="latencyMs" type="range" min="0" max="300" step="5" value="${o.props.latencyMs || 0}"> <span>${o.props.latencyMs || 0} ms</span>`],
-      ['손실률', `<input data-prop="lossPct" type="range" min="0" max="50" step="1" value="${o.props.lossPct || 0}"> <span>${o.props.lossPct || 0} %</span>`]]);
-    if (p.role === 'router') html += table([
-      ['Wi-Fi 이름', `<input data-text="ssid" value="${esc(o.props.ssid)}" maxlength="32">`],
-      ['비밀번호', `<input data-text="psk" value="${esc(o.props.psk)}" maxlength="63">`]]) + `<p class="muted">LAN 포트와 Wi-Fi가 한 네트워크이고 DHCP로 192.168.x.100부터 주소를 줍니다. 보드에서는 <code>wifi-connect 이름 비밀번호</code>.</p><p><span class="state ${inet.includes(e.id) ? 'running' : 'off'}">${inet.includes(e.id) ? '인터넷 연결됨' : '인터넷 없음'}</span> <span class="muted">${inet.includes(e.id) ? '' : 'WAN 포트를 인터넷 단자에 연결하세요'}</span></p>`;
-    if (p.role === 'label') html += table([['제목', `<input data-text="text" value="${esc(o.props.text || '')}" maxlength="20">`], ['설명', `<input data-text="sub" value="${esc(o.props.sub || '')}" maxlength="30">`]]) + '<p class="muted">글자를 바꾼 뒤 새로고침하면 이름표에 반영됩니다.</p>';
-    if (p.role === 'usb-can') html += armCard(e);
-    if (p.role === 'prop' && o.type !== 'custom') html += `<p class="muted">${p.kind === 'block' ? '로봇팔이 집는 블록입니다. 팔 앞 20~33 cm 안에 두세요.' : '로봇팔이 블록을 내려놓는 자리입니다. 팔 앞 20~33 cm 안에 두세요.'}</p>`;
-    if (p.role === 'usb-display') html += '<p class="muted">케이블을 보드 USB에, 모니터의 HDMI 케이블을 이 어댑터에 꽂으면 그 모니터가 보드의 두 번째 화면이 됩니다(데스크톱이 켜져 있을 때).</p>';
-    if (p.role === 'usb-hub') html += '<p class="muted">케이블을 보드에 꽂고, USB 장치를 허브 포트에 꽂습니다.</p>';
-    if (p.role === 'usb-wifi') html += '<p class="muted">보드에 꽂으면 <code>wlan0</code> 이 생깁니다. 공유기의 Wi-Fi 이름이 검색됩니다.</p>';
-    if (p.role === 'usb-bt') html += '<p class="muted">보드에 꽂으면 <code>hci0</code> 이 생깁니다. <code>bluetoothctl</code> 로 다른 보드를 찾고 연결합니다.</p>';
-    if (p.role === 'serial-cable') html += '<p class="muted">양 끝을 두 보드의 USB에 꽂으면 양쪽에 <code>/dev/ttyUSB0</code> 이 생기고 서로 시리얼 통신합니다.</p>';
-    if (p.kind === 'bme280') html += table([['온도', slider('temp', -10, 60, 0.5, o.props.temp ?? 24.5, '°C')], ['습도', slider('hum', 0, 100, 1, o.props.hum ?? 45, '%')], ['기압', slider('pres', 900, 1100, 1, o.props.pres ?? 1013, 'hPa')]]) + '<p class="muted">40핀 헤더에 꽂으면 I2C 버스 1의 주소 <code>0x76</code> 에서 읽힙니다.</p>';
-    if (p.kind === 'mpu6050') html += table([['기울기', slider('tilt', -90, 90, 1, o.props.tilt ?? 0, '°')]]) + '<p class="muted">I2C 버스 1의 주소 <code>0x68</code>. 기울이면 가속도 X·Z 값이 바뀝니다.</p>';
-    const lib = h0 => (h0?.host.type === 'rdk-x5' ? 'Hobot.GPIO' : 'Jetson.GPIO');
-    if (p.kind === 'hcsr04') { const h = bench.hostOf(`${e.id}:lead`); html += table([['거리', slider('dist', 2, 400, 1, o.props.dist ?? 30, 'cm')]]) + (h ? `<p>TRIG 핀 <code>${o.props.pins?.trig}</code> · ECHO 핀 <code>${o.props.pins?.echo}</code> (BOARD 번호)</p><p class="muted"><code>import ${lib(h)} as GPIO</code> 로 TRIG에 10µs 펄스를 주고 ECHO가 HIGH인 시간을 재면 위 거리가 나옵니다.</p>` : '<p class="muted">리드선을 보드의 40핀 헤더에 꽂으세요.</p>'); }
-    if (p.kind === 'servo_sg90') { const h = bench.hostOf(`${e.id}:lead`); html += h ? `<p>신호 핀 <code>${o.props.pin}</code> (BOARD 번호)</p><p class="muted"><code>pwm = GPIO.PWM(${o.props.pin}, 50); pwm.start(7.5)</code> — 듀티 2.5 %(0°) ~ 12.5 %(180°)에 따라 날개가 돕니다.</p>` : '<p class="muted">리드선을 보드의 40핀 헤더에 꽂으세요.</p>'; }
-    if (p.kind === 'oled_ssd1306') html += '<p class="muted">I2C 버스 1의 주소 <code>0x3C</code>. 보드에서 SMBus로 보낸 명령·화면 데이터가 이 화면에 그대로 나옵니다 (128×64). SMBus 블록 쓰기 방식만 지원합니다.</p>';
-    if (p.role === 'isp') html += '<p class="muted">공유기의 <b>WAN</b> 포트를 랜 케이블로 이 단자에 연결하면, 그 공유기에 연결된 보드들이 인터넷을 쓸 수 있습니다.</p>';
-    if (p.gpio) {
-      const h = bench.hostOf(`${e.id}:lead`), line = o.props.line;
-      html += h ? `<p>헤더 핀 <code>${o.props.pin ?? PIN_OF_LINE[line]}</code> (BOARD 번호) · GPIO 줄 <code>${line}</code> (칩 <code>mcp23008</code>)</p><p class="muted">라이브러리: <code>import ${lib(h)} as GPIO; GPIO.setmode(GPIO.BOARD); GPIO.setup(${o.props.pin ?? PIN_OF_LINE[line]}, GPIO.${p.gpio === 'out' ? 'OUT' : 'IN'})</code></p><p class="muted">${p.gpio === 'out' ? `켜기: <code>gpioset $(gpiodetect | grep mcp23008 | cut -d' ' -f1) ${line}=1</code>` : `읽기: <code>gpioget $(gpiodetect | grep mcp23008 | cut -d' ' -f1) ${line}</code>`}</p>` : '<p class="muted">리드선을 보드의 40핀 헤더에 꽂으세요.</p>';
-      if (p.gpio === 'in') html += `<div class="row"><button id="btn-press" class="primary">${p.kind === 'pir' ? '누르고 있는 동안 움직임 감지' : '누르고 있는 동안 눌림'}</button></div>`;
-    }
-    if (conn.length) html += table(conn);
-  }
-  html += `<div class="row"><button data-act="dup">복제</button><button data-act="remove">치우기</button></div>`;
+  // Do not rebuild under the pointer or while something is being typed or picked: it is redrawn right after.
+  const same = !card.hidden && card.dataset.id === e.id;
+  if (same && cardBusy()) { cardStale = true; return; }
+  cardStale = false;
+  const [ic, color] = face(e), d = describe(e, { ...cardContext, inet, camError: cameras.realError, conn: connectionRows(e) });
+  $('#pad-tip')?.remove();          // the phone view's opening tip sits where the card goes
+  card.hidden = false; head(ic, color, d.title, d.sub, d.state);
+  const html = d.html + `<footer>${btn('data-act="dup"', 'copy', '복제')}${btn('data-act="remove"', 'trash', '치우기', 'danger')}</footer>`;
+  if (same && html === cardHtml) return;
+  const scroll = same || card.dataset.id === '' && card.dataset.last === e.id ? $('#card-body').scrollTop : 0;
+  card.dataset.id = card.dataset.last = e.id; cardHtml = html;
   const body = $('#card-body');
   body.innerHTML = html;
+  body.querySelectorAll('[data-fold]').forEach(f => { f.open = openFolds.has(f.dataset.fold); f.ontoggle = () => { f.open ? openFolds.add(f.dataset.fold) : openFolds.delete(f.dataset.fold); }; });
+  body.scrollTop = scroll;
+  body.querySelectorAll('[data-copy]').forEach(b => { b.onclick = () => copyText(b.dataset.copy); });
+  if (arms[e.id]) arms[e.id].fresh = true;          // fill in the live values on the next frame
   body.querySelectorAll('[data-act]').forEach(b => { b.onclick = () => act(b.dataset.act, e); });
   body.querySelectorAll('[data-prop]').forEach(inp => {
-    inp.oninput = () => { inp.nextElementSibling.textContent = `${inp.value} ${inp.dataset.unit || (inp.dataset.prop === 'lossPct' ? '%' : 'ms')}`; };
+    inp.oninput = () => { inp.previousElementSibling.textContent = `${inp.value} ${inp.dataset.unit}`; inp.style.setProperty('--p', `${(inp.value - inp.min) / (inp.max - inp.min) * 100}%`); };
     inp.onchange = () => net.send('prop', { id: e.id, key: inp.dataset.prop, value: Number(inp.value) });
   });
   body.querySelectorAll('[data-unplug]').forEach(b => { b.onclick = () => { card.dataset.id = ''; net.send('disconnect', { plug: b.dataset.unplug }).catch(fail); }; });
@@ -395,10 +352,9 @@ function renderCard(e) {
   body.querySelectorAll('[data-arm]').forEach(b => {
     b.onclick = () => {
       const a = b.dataset.arm;
-      if (a === 'exp') { const h = armBoard(e); if (h) net.send('prop', { id: h.id, key: 'exp', value: h.obj.props.exp === 'piper' ? '' : 'piper' }).then(() => { card.dataset.id = ''; renderCard(e); toast(h.obj.props.exp === 'piper' ? '자동 실험을 껐습니다' : '카메라 보정 → 시연 수집 → 학습 → 반복 실행을 시작합니다. 진행 상황은 보드 화면에 나옵니다'); }).catch(fail); return; }
       toast({ install: '보드에 piper_sdk 와 영상 라이브러리를 설치하는 중입니다 (몇 분 걸릴 수 있음)…', home: '원점으로 이동합니다…', expert: '카메라로 블록을 찾아 옮깁니다 (시연)…', run: '학습한 신경망이 영상을 보고 블록을 옮깁니다…', status: '상태를 읽는 중…', disable: '모터를 끕니다. 팔이 내려앉습니다…', teach: '손 교시 모드를 바꿉니다…', look: '카메라 영상에서 블록을 찾는 중…', calib: '카메라 보정: 팔이 초록 점을 여러 위치로 옮깁니다 (2~3분)…' }[a]);
       b.disabled = true;
-      net.send('armRun', { id: e.id, action: a }).then(r => { b.disabled = false; const out = $('#arm-out'); if (out) out.textContent = r.out; toast(r.code === 0 ? '완료' : '실패: 아래 출력을 확인하세요', r.code !== 0); }).catch(err => { b.disabled = false; fail(err); });
+      net.send('armRun', { id: e.id, action: a }).then(r => { b.disabled = false; const out = $('#arm-out'); if (out) { out.hidden = !r.out; out.textContent = r.out; } toast(r.code === 0 ? '완료' : '실패: 아래 출력을 확인하세요', r.code !== 0); }).catch(err => { b.disabled = false; fail(err); });
     };
   });
   const press = body.querySelector('#btn-press');
@@ -408,8 +364,23 @@ function renderCard(e) {
   }
 }
 
-function act(name, e) {
-  if (name === 'power') net.send('powerButton', { board: e.id }).catch(fail);
+/** Copy to the clipboard; pages opened over plain http have no clipboard API, so fall back to a selection. */
+async function copyText(text) {
+  try { await navigator.clipboard.writeText(text); }
+  catch {
+    const t = Object.assign(document.createElement('textarea'), { value: text }); t.style.cssText = 'position:fixed;opacity:0'; document.body.appendChild(t); t.select();
+    const ok = document.execCommand('copy'); t.remove(); if (!ok) { toast('복사하지 못했습니다', true); return; }
+  }
+  toast(`복사했습니다: ${text.split('\n')[0]}`);
+}
+const boardOn = e => e.board && ['running', 'booting', 'starting'].includes(bench.status[e.id]?.state);
+
+async function act(name, e) {
+  if (name === 'power') {
+    if (boardOn(e) && !await ask({ title: `${nameOf(e)} 전원을 끌까요?`, text: '실행 중인 프로그램과 실험이 멈춥니다. 같은 실험실을 보는 다른 사람에게도 꺼집니다.', ok: '전원 끄기', danger: true })) return;
+    net.send('powerButton', { board: e.id }).then(() => toast('전원 버튼을 눌렀습니다')).catch(fail);
+  }
+  if (name === 'screen') openScreen(e);
   if (name === 'console') openConsole(e.id);
   if (name === 'focus') bench.focus(e);
   if (name === 'bench') ws.openBench(e.id);
@@ -418,12 +389,18 @@ function act(name, e) {
   if (name === 'accel') { $('#card').dataset.id = ''; net.send('prop', { id: e.id, key: 'accel', value: !e.obj.props.accel }).catch(fail); }
   if (name === 'realcam') { $('#card').dataset.id = ''; cameras.realTried = false; net.send('prop', { id: e.id, key: 'real', value: !e.obj.props.real }).then(() => setTimeout(() => { $('#card').dataset.id = ''; renderCard(e); }, 1500)).catch(fail); }
   if (name === 'pc') ws.openPC(e.per.role === 'pc' ? e : ws.pcOf(e));
+  if (name === 'armexp') { const h = armBoard(e), on = h?.obj.props.exp !== 'piper'; if (h) { $('#card').dataset.id = ''; net.send('prop', { id: h.id, key: 'exp', value: on ? 'piper' : '' }).then(() => { $('#card').dataset.id = ''; renderCard(e); toast(on ? '카메라 보정 → 시연 모으기 → 학습 → 반복을 시작합니다. 진행 상황은 보드 화면에 나옵니다' : '자동 실험을 껐습니다'); }).catch(fail); } }
   if (name === 'gui') { const on = !e.obj.props.gui; $('#card').dataset.id = ''; net.send('prop', { id: e.id, key: 'gui', value: on }).then(() => toast(on ? '데스크톱을 켜는 중입니다. 화면이 나오기까지 1분쯤 걸립니다' : '텍스트 콘솔로 돌아갑니다')).catch(fail); }
   if (name === 'switch') { $('#card').dataset.id = ''; net.send('prop', { id: e.id, key: 'on', value: e.obj.props.on === false }).catch(fail); }
   if (name === 'control') enterControl(e);
   if (name === 'camview') { toast('보드에서 카메라 영상을 띄우는 중입니다…'); net.send('camview', { camera: e.id, on: true }).then(() => toast('보드 모니터에 웹캠 영상이 나옵니다')).catch(fail); }
   if (name === 'camstop') net.send('camview', { camera: e.id, on: false }).then(() => toast('카메라 영상을 껐습니다')).catch(fail);
-  if (name === 'remove') { const all = bench.sel.size ? [...bench.sel] : [e]; bench.select(null); for (const x of all) net.send('remove', { id: x.id }).catch(fail); }
+  if (name === 'remove') {
+    const all = bench.sel.size ? [...bench.sel] : [e], on = all.filter(boardOn);
+    if (on.length && !await ask({ title: `켜져 있는 보드${on.length > 1 ? ` ${on.length}대` : ''}를 치울까요?`, text: `${on.map(nameOf).join(', ')}의 전원이 꺼지고 실험이 멈춥니다.`, ok: '치우기', danger: true })) return;
+    bench.select(null);
+    Promise.all(all.map(x => net.send('remove', { id: x.id }))).then(() => toast(all.length > 1 ? `${all.length}개를 치웠습니다` : `${all[0].board?.short || all[0].per?.title || all[0].type}을(를) 치웠습니다`, false, { label: '되돌리기', fn: async () => { for (const _ of all) await net.send('undo').catch(fail); } })).catch(fail);
+  }
   if (name === 'dup') duplicate();
   if (name === 'popout') { const b = displays.sourceOf(e); if (b) openScreen(b, spanOf(e)); else toast('이 모니터의 HDMI 케이블이 보드에 꽂혀 있지 않습니다', true); }
 }
@@ -456,8 +433,10 @@ function openScreen(board, span = { head: 0, of: 1 }) {
   const send = events => net.post('input', { board: board.id, events });
   const pointerEvents = p => pointerAt(p, span);
   const uv = ev => { const r = canvas.getBoundingClientRect(); return { x: (ev.clientX - r.left) / r.width, y: 1 - (ev.clientY - r.top) / r.height }; };
-  canvas.addEventListener('keydown', ev => { const k = keyEvent(ev.code, true); if (k) send([k]); ev.preventDefault(); ev.stopPropagation(); });
-  canvas.addEventListener('keyup', ev => { const k = keyEvent(ev.code, false); if (k) send([k]); ev.preventDefault(); ev.stopPropagation(); });
+  const down = new Set();          // let go of held keys when the window loses the keyboard (Alt+Tab)
+  canvas.addEventListener('blur', () => { const up = [...down].map(c => keyEvent(c, false)).filter(Boolean); down.clear(); if (up.length) send(up); });
+  canvas.addEventListener('keydown', ev => { const k = keyEvent(ev.code, true); if (k) { down.add(ev.code); send([k]); } ev.preventDefault(); ev.stopPropagation(); });
+  canvas.addEventListener('keyup', ev => { const k = keyEvent(ev.code, false); down.delete(ev.code); if (k) send([k]); ev.preventDefault(); ev.stopPropagation(); });
   canvas.addEventListener('pointermove', ev => send(pointerEvents(uv(ev))));
   canvas.addEventListener('pointerdown', ev => { canvas.focus(); send([...pointerEvents(uv(ev)), buttonEvent(ev.button, true)]); ev.preventDefault(); });
   canvas.addEventListener('pointerup', ev => send([buttonEvent(ev.button, false)]));
@@ -502,23 +481,20 @@ bench.frameHooks.push(() => {
 const arms = {};          // arm id -> { q, g, en, held, hp, hq, hs, on, link, st }
 const armBoard = e => { let h = bench.hostOf(`${e.id}:can`)?.host; for (let i = 0; h && !h.board && i < 4; i++) h = bench.hostOf(`${h.id}:usb`)?.host; return h?.board ? h : null; };
 function armCard(e) {
-  const a = arms[e.id] || {}, h = armBoard(e), bus = e.obj.props.bus && bench.entities.get(e.obj.props.bus);
-  a.fresh = true;          // fill in the live values on the next frame
+  const a = arms[e.id] || {}, h = armBoard(e), bus = e.obj.props.bus && bench.entities.get(e.obj.props.bus), hand = handArm === e.id;
   const others = [...bench.entities.values()].filter(x => x.obj.type === 'piper_arm' && x.id !== e.id);
-  let html = table([
-    ['전원', a.on ? '<span class="state running">켜짐</span>' : '<span class="state off">꺼짐</span> 전원 코드를 켜진 멀티탭에'],
-    ['CAN', bus ? `${esc(bus.id)} 의 CAN 버스에 병렬 연결` : h ? `${esc(h.id)} 의 <code>can</code> 인터페이스${a.link ? '' : ' (보드가 꺼져 있음)'}` : '미연결 — CAN-USB 케이블을 보드 USB에'],
-    ['모터', '<span id="arm-en"></span>'],
-    ['관절 (°)', '<code id="arm-q"></code>'],
-    ['그리퍼', '<span id="arm-g"></span>'],
-    ...(others.length ? [['버스 공유', `<select data-armbus><option value="">단독 (자기 CAN-USB)</option>${others.map(x => `<option value="${esc(x.id)}" ${e.obj.props.bus === x.id ? 'selected' : ''}>${esc(x.id)} 와 같은 버스</option>`).join('')}</select>`]] : []),
-  ]);
-  html += '<div class="row"><button data-arm="install">프로그램 설치</button><button data-arm="status">상태</button><button data-arm="home">원점</button><button data-arm="disable">모터 끄기</button></div>';
-  html += '<div class="row"><button data-arm="look">카메라로 찾기</button><button data-arm="calib">카메라 보정</button><button data-arm="expert">시연 1회</button><button data-arm="run" class="primary">학습 정책 1회</button></div>';
-  html += `<div class="row"><button data-arm="exp">${h?.obj.props.exp === 'piper' ? '자동 실험 끄기' : '자동 실험: 보정 → 수집 → 학습 → 반복'}</button><button data-arm="teach">손 교시 모드</button><button data-armhand class="${handArm === e.id ? 'primary' : ''}">${handArm === e.id ? '손 놓기' : '손으로 잡기'}</button></div>`;
-  html += '<pre id="arm-out" class="muted" style="white-space:pre-wrap;max-height:9em;overflow:auto;margin:6px 0 0"></pre>';
-  html += '<p class="muted">보드에서 제조사 프로그램 <code>piper_sdk</code> 가 <code>can0</code> 으로 팔을 제어합니다. 팔은 중력·관성·모터 토크 한계가 있는 모델이라, 모터를 끄면 내려앉고 책상에 닿으면 멈춥니다. "손으로 잡기"를 켜고 화면을 끌면 그리퍼를 손으로 당기는 힘이 걸립니다(모터가 꺼져 있거나 "손 교시 모드"일 때 잘 움직입니다). 셸 명령: <code>piper-ctl status | home | joint … | pose … | line … | arc … | grip mm | mit … | teach | master | slave</code>, 영상·학습: <code>piper-pick look | calibrate | collect | train | run</code>. 자동 실험이 도는 동안에는 버튼 동작과 겹치니 끄고 쓰세요.</p>';
-  return html;
+  let html = a.on ? '' : alertBox('<b>전원이 꺼져 있음</b>전원 코드를 켜진 멀티탭에 꽂으세요.');
+  if (!bus && !h) html += alertBox('<b>보드에 연결 안 됨</b>CAN-USB 케이블을 보드 USB에 꽂으세요.');
+  const arm = (action, ic, label, cls) => btn(`data-arm="${action}"`, ic, label, cls);
+  html += acts(arm('run', 'play', '스스로 집기 1회', 'primary'), arm('expert', 'focus', '시연 1회'), arm('home', 'home', '원점으로'), arm('disable', 'power', '모터 끄기'), btn('data-armhand', 'hand', hand ? '손 놓기' : '손으로 잡기', hand ? 'primary' : ''), arm('status', 'gauge', '상태 읽기'));
+  html += '<pre id="arm-out" class="out" hidden></pre>';
+  html += `<h4>관절 각도</h4><div class="joints" id="arm-q">${'<span></span>'.repeat(6)}</div>`;
+  html += facts([['모터', '<span id="arm-en"></span>'], ['그리퍼', '<span id="arm-g"></span>'], ['조종하는 보드', bus ? `${esc(bus.id)}와 같은 선` : h ? `${dot(a.link, esc(nameOf(h)))}${a.link ? '' : ' <small class="muted">꺼져 있음</small>'}` : dot(false, '없음')]]);
+  if (h) html += toggle('armexp', h.obj.props.exp === 'piper', '자동 실험', '카메라 보정 → 시연 모으기 → 학습 → 계속 반복');
+  if (others.length) html += select('CAN 선 공유', 'data-armbus', [['', '혼자 쓰기', !e.obj.props.bus], ...others.map(x => [x.id, `${x.id}와 같이 쓰기`, e.obj.props.bus === x.id])]);
+  html += fold('prep', '준비 · 점검', acts(arm('install', 'download', '프로그램 설치'), arm('calib', 'camera', '카메라 보정'), arm('look', 'front', '카메라로 찾기'), arm('teach', 'hand', '손 교시 모드')));
+  const how = fold('how', '사용법', hint('보드에서 제조사 프로그램 <code>piper_sdk</code>가 <code>can0</code>으로 팔을 움직입니다. 모터를 끄면 제 무게로 내려앉고, 책상에 닿으면 멈춥니다. "손으로 잡기"를 켜고 화면을 끌면 그리퍼를 당깁니다(모터가 꺼졌거나 손 교시 모드일 때 잘 움직임).') + code('piper-ctl status | home | joint … | pose … | line … | arc … | grip mm | mit … | teach | master | slave') + code('piper-pick look | calibrate | collect | train | run') + hint('자동 실험이 도는 동안에는 위 버튼 동작이 끼어들어 실패할 수 있습니다.'));
+  return { html, how };
 }
 const ARM_MODE = { master: '교시 입력(마스터) — 손으로 움직이면 같은 버스의 팔이 따라 함', teach: '손 교시 — 중력만 받쳐 줌', estop: '급정지', mit: 'MIT 토크 제어' };
 bench.frameHooks.push(() => {
@@ -531,9 +507,9 @@ bench.frameHooks.push(() => {
       u.led.material.emissive.setHex(a.en ? 0x39ff6a : 0x3aa0ff); u.led.material.emissiveIntensity = a.on ? 2.4 : 0;
       bench.shadowSoon();          // the joints carry no cable: nothing to lay out again
       if ($('#card').dataset.id === id && $('#arm-q')) {
-        $('#arm-q').textContent = a.q.map(v => (v * 180 / Math.PI).toFixed(1)).join('  ');
+        a.q.forEach((v, i) => { const s = $('#arm-q').children[i]; if (s) s.textContent = `${(v * 180 / Math.PI).toFixed(1)}°`; });
         $('#arm-g').textContent = `${(a.g * 1000).toFixed(1)} mm${a.held ? ` · ${a.held} 잡음` : ''}`;
-        $('#arm-en').textContent = (a.en ? '켜짐 (enable)' : '꺼짐 — 제 무게로 내려앉음') + (ARM_MODE[a.mode] ? ` · ${ARM_MODE[a.mode]}` : '') + (a.st ? ` · 상태 코드 ${a.st}` : '');
+        $('#arm-en').textContent = (a.en ? '켜짐' : '꺼짐 — 제 무게로 내려앉음') + (ARM_MODE[a.mode] ? ` · ${ARM_MODE[a.mode]}` : '') + (a.st ? ` · 상태 코드 ${a.st}` : '');
       }
     }
   }
@@ -608,6 +584,7 @@ bench.frameHooks.push(() => {
 // Sound: a buzzer module beeps while its line is high; a relay clicks when it switches.
 let audio = null;
 const tones = new Map();
+bench.frameHooks.push(() => { for (const [id, o] of tones) if (!bench.entities.has(id)) { o.stop(); tones.delete(id); } });          // its module was taken away while beeping
 function buzz(e, on) {
   try {
     audio ??= new AudioContext();
@@ -638,7 +615,9 @@ let serial = null, consoleBoard = null;
 term.onData(d => { if (serial?.readyState === 1) serial.send(new TextEncoder().encode(d)); });
 
 function setDrawer(open, tab) {
-  drawer.hidden = !open;
+  drawer.hidden = !open; document.body.classList.toggle('drawer-open', open);
+  if (open) consoleBoards();
+  else if (drawer.contains(document.activeElement)) document.activeElement.blur();          // or the keys would still go to the closed console
   if (tab) {
     document.querySelectorAll('#drawer-tabs [data-tab]').forEach(b => b.classList.toggle('on', b.dataset.tab === tab));
     $('#tab-console').hidden = tab !== 'console'; $('#tab-packets').hidden = tab !== 'packets';
@@ -650,27 +629,38 @@ document.querySelectorAll('#drawer-tabs [data-tab]').forEach(b => { b.onclick = 
 // The terminal must be re-fitted whenever its box changes.
 new ResizeObserver(() => { if ($('#term').clientHeight > 30) { try { fit.fit(); } catch { /* not laid out yet */ } } }).observe($('#term'));
 
-function openConsole(id) {
+/** Which board the console shows: one button per board. */
+function consoleBoards() {
+  const list = [...bench.entities.values()].filter(e => e.board);
+  $('#console-boards').innerHTML = list.map(e => `<button type="button" data-b="${esc(e.id)}" class="${consoleBoard === e.id ? 'on' : ''}"><i class="${bench.status[e.id]?.state || 'off'}"></i>${esc(bench.status[e.id]?.state === 'running' && liveInfo[e.id]?.hostname || nameOf(e))}</button>`).join('');
+  $('#console-boards').querySelectorAll('button').forEach(b => { b.onclick = () => openConsole(b.dataset.b); });
+  $('#console-empty').hidden = !!consoleBoard;
+  $('#console-empty').textContent = list.length ? '위에서 보드를 고르면 그 보드의 콘솔이 열립니다. 책상 위 보드를 더블클릭해도 됩니다.' : '책상 위에 보드가 없습니다. 왼쪽 부품 선반에서 보드 세트를 놓으세요.';
+}
+function openConsole(id, again = false) {
   setDrawer(true, 'console');
   const e = bench.entities.get(id);
-  $('#drawer-title').textContent = `${e?.board?.short || id} (${id}) 디버그 UART`;
-  if (consoleBoard === id && serial?.readyState === 1) { term.focus(); return; }
+  $('#drawer-title').textContent = `${e?.board?.short || id} (${id})`;
+  if (!again && consoleBoard === id && serial?.readyState === 1) { term.focus(); return; }
   serial?.close();
-  consoleBoard = id;
+  consoleBoard = id; consoleBoards();
   term.reset();
   const ws = serial = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/serial/${id}`);
   ws.binaryType = 'arraybuffer';
   ws.onmessage = ev => term.write(new Uint8Array(ev.data));
+  ws.onclose = () => { if (serial === ws) term.write('\r\n\x1b[90m(연결이 끊겼습니다. 서버에 다시 연결되면 이어집니다)\x1b[0m\r\n'); };
   ws.onopen = () => { if (!bench.status[id] || bench.status[id].state === 'off') term.write('\x1b[90m(보드가 꺼져 있습니다. 전원을 연결하면 여기에 나옵니다)\x1b[0m\r\n'); };
   term.focus();
 }
 
 const PROTO_COLOR = { ARP: '#fbbf24', ICMP: '#4ade80', TCP: '#93c5fd', UDP: '#c4b5fd', SSH: '#67e8f9', DHCP: '#fdba74', mDNS: '#a3a3a3', DNS: '#f9a8d4', HTTP: '#86efac', iperf3: '#fca5a5', DDS: '#d8b4fe', ROS: '#d8b4fe' };
-function macName(mac) {
+function macName(mac, ip) {
+  if (ip) for (const [id, i] of Object.entries(liveInfo)) for (const list of Object.values(i.ifaces || {})) if (list.some(a => a.split('/')[0] === ip)) return i.hostname || id;
   for (const [id, st] of Object.entries(bench.status)) if (st.mac === mac) return liveInfo[id]?.hostname || id;
   if (mac === 'ff:ff:ff:ff:ff:ff') return '모두(브로드캐스트)';
   if (mac.startsWith('01:00:5e') || mac.startsWith('33:33')) return '멀티캐스트';
   if (mac.startsWith('02:52:54')) return '공유기';
+  if (mac.startsWith('52:55:')) return '인터넷 쪽 게이트웨이';
   return mac;
 }
 function addPackets(links) {
@@ -680,7 +670,7 @@ function addPackets(links) {
     bench.pulse(l.cable, l.ab, l.ba);
     for (const p of l.recent) {
       const tr = document.createElement('tr');
-      const ends = [p.sip ? `${macName(p.src)} ${p.sip}${p.sport ? ':' + p.sport : ''}` : macName(p.src), p.dip ? `${macName(p.dst)} ${p.dip}${p.dport ? ':' + p.dport : ''}` : macName(p.dst)];
+      const ends = [p.sip ? `${macName(p.src, p.sip)} ${p.sip}${p.sport ? ':' + p.sport : ''}` : macName(p.src), p.dip ? `${macName(p.dst, p.dip)} ${p.dip}${p.dport ? ':' + p.dport : ''}` : macName(p.dst)];
       tr.innerHTML = `<td>${time}</td><td>${esc(l.cable)}</td><td><span class="proto" style="background:${PROTO_COLOR[p.proto] || '#cbd5e1'}">${esc(p.proto)}</span></td><td>${esc(ends[0])}</td><td>${esc(ends[1])}</td><td>${p.len}</td><td>${esc(p.info)}</td>`;
       body.prepend(tr);
     }
@@ -702,7 +692,13 @@ function enterControl(monitor) {
   const roles = Object.entries(bench.conns).filter(([, c]) => c.obj === board.id).map(([k]) => bench.plugs.get(k)?.owner.per?.role);
   if (!roles.includes('usb-kbd')) toast('이 보드에는 키보드가 꽂혀 있지 않아 키 입력이 전달되지 않습니다');
 }
-function exitControl() { control = null; $('#control-bar').hidden = true; bench.controls.enabled = true; }
+// Keys that went down on the board and have not come up yet. Leaving with Ctrl+Alt+Q (or switching windows) must
+// let go of them, or the board keeps Ctrl and Alt pressed.
+const downKeys = new Set();
+function releaseKeys(board = control?.board) { if (board) { const up = [...downKeys].map(c => keyEvent(c, false)).filter(Boolean); if (up.length) net.post('input', { board: board.id, events: up }); } downKeys.clear(); }
+addEventListener('blur', () => releaseKeys());
+bench.frameHooks.push(() => { if (control && (!bench.entities.has(control.monitor.id) || displays.sourceOf(control.monitor) !== control.board)) { exitControl(); toast('모니터 연결이 바뀌어 조작을 끝냈습니다'); } });
+function exitControl() { releaseKeys(); control = null; $('#control-bar').hidden = true; bench.controls.enabled = true; }
 $('#control-exit').onclick = exitControl;
 
 function screenHit(e) {
@@ -734,7 +730,7 @@ addEventListener('keydown', e => {
   if (control) {
     if (e.ctrlKey && e.altKey && e.code === 'KeyQ') { exitControl(); e.preventDefault(); return; }
     const ev = keyEvent(e.code, true);
-    if (ev) sendInput([ev]);
+    if (ev) { downKeys.add(e.code); sendInput([ev]); }
     e.preventDefault();
     return;
   }
@@ -756,12 +752,13 @@ addEventListener('keydown', e => {
   if (e.code === 'Digit1') bench.view('home');
   if (e.code === 'Digit2') bench.view('top');
   if (e.code === 'Digit3') bench.view('front');
-  if (e.code === 'Escape') { bench.select(null); menu.hidden = true; }
+  if (e.code === 'Escape') { if (!menu.hidden) menu.hidden = true; else if (bench.selected) bench.select(null); else setDrawer(false); }
   if (e.code === 'Delete' && bench.selected) act('remove', bench.selected);
 }, true);
 addEventListener('keyup', e => {
   if (!control) return;
   const ev = keyEvent(e.code, false);
+  downKeys.delete(e.code);
   if (ev) sendInput([ev]);
   e.preventDefault();
 }, true);
@@ -853,10 +850,12 @@ $('#btn-tidy').onclick = () => setTidy(!bench.tidy);
 setTidy(!!localStorage.getItem('lab.tidy'), false);
 $('#btn-bench').onclick = () => ws.openBench();
 const GFX = { auto: '자동', high: '높음', low: '낮음' };
-const showGfx = () => { $('#btn-gfx').textContent = `화질: ${GFX[bench.gfx]}`; };
+const showGfx = () => { $('#btn-gfx span').textContent = `화질: ${GFX[bench.gfx]}`; };
 $('#btn-gfx').onclick = () => { const order = ['auto', 'high', 'low']; bench.setGraphics(order[(order.indexOf(bench.gfx) + 1) % 3]); showGfx(); };
 showGfx();
-$('#btn-help').onclick = () => $('#help').showModal();
+document.querySelectorAll('[data-ic]').forEach(b => b.insertAdjacentHTML('afterbegin', icon(b.dataset.ic)));
+const showHelp = () => { const d = $('#help'); d.showModal(); d.querySelector('.help-body').scrollTop = 0; };
+$('#btn-help').onclick = showHelp;
 $('#btn-undo').onclick = () => net.send('undo').then(ok => { if (!ok) toast('더 되돌릴 것이 없습니다'); }).catch(fail);
 $('#btn-redo').onclick = () => net.send('redo').then(ok => { if (!ok) toast('다시 실행할 것이 없습니다'); }).catch(fail);
 
@@ -864,16 +863,21 @@ $('#btn-redo').onclick = () => net.send('redo').then(ok => { if (!ok) toast('다
 const layouts = $('#layouts');
 makeDraggable(layouts, layouts.querySelector('header'), 'layouts');
 function renderLayouts(list) {
-  $('#layout-list').innerHTML = list.length ? list.map(n => `<li><span>${esc(n)}</span><button data-load="${esc(n)}">불러오기</button><button data-del="${esc(n)}" title="삭제">×</button></li>`).join('') : '<li class="muted">저장된 배치가 없습니다</li>';
-  $('#layout-list').querySelectorAll('[data-load]').forEach(b => { b.onclick = () => net.send('layoutLoad', { name: b.dataset.load }).then(() => toast(`"${b.dataset.load}" 배치를 불러왔습니다 (Ctrl+Z로 되돌리기)`)).catch(fail); });
-  $('#layout-list').querySelectorAll('[data-del]').forEach(b => { b.onclick = () => net.send('layoutDelete', { name: b.dataset.del }).then(renderLayouts).catch(fail); });
+  $('#layout-list').innerHTML = list.length ? list.map(n => `<li><span title="${esc(n)}">${esc(n)}</span><button type="button" data-load="${esc(n)}">불러오기</button><button type="button" class="flat" data-del="${esc(n)}" title="삭제" aria-label="${esc(n)} 삭제">${icon('trash')}</button></li>`).join('') : '<li class="muted">저장된 배치가 없습니다</li>';
+  $('#layout-list').querySelectorAll('[data-load]').forEach(b => { b.onclick = async () => {
+    const n = b.dataset.load, on = [...bench.entities.values()].filter(boardOn).length;
+    if (!await ask({ title: `"${n}" 배치를 불러올까요?`, text: `지금 책상 위 물건이 모두 이 배치로 바뀝니다. 같은 실험실을 보는 다른 사람의 화면도 바뀝니다.${on ? ` 켜져 있는 보드 ${on}대 중 이 배치에 없는 것은 꺼집니다.` : ''}`, ok: '불러오기' })) return;
+    net.send('layoutLoad', { name: n }).then(() => toast(`"${n}" 배치를 불러왔습니다`, false, { label: '되돌리기', fn: () => net.send('undo').catch(fail) })).catch(fail);
+  }; });
+  $('#layout-list').querySelectorAll('[data-del]').forEach(b => { b.onclick = async () => { if (await ask({ title: `"${b.dataset.del}" 배치를 삭제할까요?`, text: '삭제한 배치는 되돌릴 수 없습니다.', ok: '삭제', danger: true })) net.send('layoutDelete', { name: b.dataset.del }).then(renderLayouts).catch(fail); }; });
 }
 $('#btn-layout').onclick = () => { layouts.hidden = !layouts.hidden; if (!layouts.hidden) net.send('layoutList').then(renderLayouts).catch(fail); };
 $('#layouts-close').onclick = () => { layouts.hidden = true; };
-$('#layout-save').onsubmit = ev => {
+$('#layout-save').onsubmit = async ev => {
   ev.preventDefault();
   const name = $('#layout-name').value.trim();
-  if (!name) return;
+  if (!name) { toast('배치 이름을 적어 주세요'); $('#layout-name').focus(); return; }
+  if ($('#layout-list').querySelector(`[data-load="${CSS.escape(name)}"]`) && !await ask({ title: `"${name}"에 덮어쓸까요?`, text: '같은 이름으로 저장된 배치가 지금 배치로 바뀝니다.', ok: '덮어쓰기' })) return;
   net.send('layoutSave', { name }).then(list => { renderLayouts(list); $('#layout-name').value = ''; toast(`"${name}" 으로 저장했습니다`); }).catch(fail);
 };
 if (VIEWER) {
@@ -887,11 +891,12 @@ if (VIEWER) {
   bench.flyTo(new THREE.Vector3(-0.95, 0.8, 2.55), new THREE.Vector3(-1.9, 0.08, 1.4), 0);
 } else {
   initChat(makeDraggable);
-  if (!localStorage.getItem('lab.seenHelp')) { localStorage.setItem('lab.seenHelp', '1'); $('#help').showModal(); }
+  if (!localStorage.getItem('lab.seenHelp')) { localStorage.setItem('lab.seenHelp', '1'); showHelp(); }
 }
 
 // ------------------------------------------------------------------ network
-net.on('open', () => { $('#offline').hidden = true; });
+net.on('open', () => { $('#offline').hidden = true; if (consoleBoard && serial?.readyState > 1) openConsole2(); });
+function openConsole2() { const was = drawer.hidden; openConsole(consoleBoard, true); if (was) setDrawer(false); }
 net.on('close', () => { $('#offline').hidden = false; });
 net.on('pwm', m => { pwm[m.id] = m.pins; });
 net.on('arm', m => { arms[m.id] = m; m.fresh = true; });
@@ -900,6 +905,7 @@ net.on('state', m => { for (const k of Object.keys(gpio)) delete gpio[k]; Object
 net.on('gpio', m => { gpio[m.id] = m; });
 net.on('status', m => {
   bench.statusNews(m.id, m.status);
+  if (!drawer.hidden) consoleBoards();
   if (m.status.state === 'error') toast(`${m.id}: ${m.status.msg}`, true);
 });
 net.on('moved', m => {

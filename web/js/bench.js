@@ -35,6 +35,9 @@ export function placeObject(group, o) {
   } else { group.position.set(o.pos[0], o.pos[1] || 0, o.pos[2]); group.rotation.set(0, o.rotY || 0, 0); }
 }
 
+/** What a made-up thing or a name plate is drawn from: when it changes, the object is built again. */
+const madeOf = o => JSON.stringify(o.type === 'placard' ? [o.props.text, o.props.sub] : o.props.parts);
+
 export class Bench {
   /**
    * @param {HTMLCanvasElement} canvas
@@ -339,7 +342,7 @@ export class Bench {
         if (performance.now() - breath > (this.ready ? 24 : 250)) { await new Promise(r => setTimeout(r)); breath = performance.now(); }
       }
       let e = this.entities.get(id);
-      if (e.madeOf !== undefined && e.madeOf !== JSON.stringify(o.props.parts)) { const sel = this.selected === e; this._dispose(e); await this._create(o); e = this.entities.get(id); if (sel) this.select(e); }      // a made-up thing was changed
+      if (e.madeOf !== undefined && e.madeOf !== madeOf(o)) { const sel = this.selected === e; this._dispose(e); await this._create(o); e = this.entities.get(id); if (sel) this.select(e); }      // a made-up thing was changed
       e.obj = o;
       if (e.group && this.drag?.entity !== e && this.drag?.rotate !== e) placeObject(e.group, o);
       const led = e.per?.role === 'power-strip' && e.group?.userData.led;
@@ -369,7 +372,7 @@ export class Bench {
   async _create(o) {
     const board = this.catalog.boards[o.type], per = this.catalog.peripherals[o.type];
     const e = { id: o.id, type: o.type, obj: o, board, per, group: null, ports: [], plugs: [], kind: board ? 'board' : 'peripheral' };
-    if (o.type === 'custom') e.madeOf = JSON.stringify(o.props.parts);
+    if (o.type === 'custom' || o.type === 'placard') e.madeOf = madeOf(o);
     const { buildPlug } = await import('/models/plugs.js').catch(() => ({ buildPlug: fallbackPlug }));
     let selfPlug = per?.selfPlug;
     try {

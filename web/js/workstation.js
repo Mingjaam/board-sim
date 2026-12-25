@@ -6,6 +6,7 @@
 import * as THREE from 'three';
 import { Terminal } from '/node_modules/@xterm/xterm/lib/xterm.mjs';
 import { FitAddon } from '/node_modules/@xterm/addon-fit/lib/addon-fit.mjs';
+import { ask } from './ask.js';
 
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const fmt = (n, d = 0) => (n == null ? '–' : Number(n).toLocaleString('ko-KR', { maximumFractionDigits: d }));
@@ -221,7 +222,7 @@ export function initWorkstation({ bench, net, toast, makeDraggable, liveInfo, pr
       if (!view.picked.size) { toast('측정할 보드를 선택하세요 (켜져 있는 보드만 가능)'); return; }
       for (const id of view.picked) net.send('benchRun', { board: id }).catch(e => toast(`${id}: ${e.message}`, true));
     };
-    host.querySelector('[data-clear]').onclick = () => net.send('benchClear').then(h => { history = h; redraw(); });
+    host.querySelector('[data-clear]').onclick = async () => await ask({ title: '측정 기록을 모두 지울까요?', text: '같은 실험실을 쓰는 사람 모두의 기록이 지워지고, 되돌릴 수 없습니다.', ok: '지우기', danger: true }) && net.send('benchClear').then(h => { history = h; redraw(); });
     host.querySelector('.bench-cmd').onsubmit = ev => {
       ev.preventDefault();
       const board = host.querySelector('.bench-cmd select').value, run = host.querySelector('.bench-cmd input').value.trim(), out = host.querySelector('.bench-out');

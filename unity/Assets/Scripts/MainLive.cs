@@ -22,6 +22,7 @@ namespace BoardLab {
       bench.frameHooks.Add(_ => LedHook());
       bench.frameHooks.Add(_ => ArmHook());
       bench.frameHooks.Add(_ => ServoOledHook());
+      bench.frameHooks.Add(_ => ControlHook());
       bench.frameHooks.Add(_ => Travel());
       bench.frameHooks.Add(_ => Labels());
       bench.frameHooks.Add(_ => PcHook());
@@ -32,6 +33,7 @@ namespace BoardLab {
 
     // LEDs on the bench follow the GPIO lines of the board they are wired to.
     void LedHook() {
+      if (tones.Count > 0) foreach (var id in tones.Keys.ToArray()) if (!bench.entities.ContainsKey(id)) { if (tones[id]) { tones[id].Stop(); Destroy(tones[id]); } tones.Remove(id); }          // its module was taken away while beeping
       foreach (var e in bench.entities.Values) {
         if (e.per?["gpio"].S() != "out" || e.model?.Ref("led") == null) continue;
         bool hosted = bench.HostOf(e.id + ":lead", out var host, out _);
@@ -65,10 +67,10 @@ namespace BoardLab {
         if (fingers != null) foreach (var f in fingers) { float sign = e.model.Ud(f)?["sign"].F(1) ?? 1; var p = f.localPosition; p.y = sign * g / 2; f.localPosition = p; }
         bench.SetLed(e, a["on"].B() ? 2.4f : 0, a["en"].B() ? 0x39ff6a : 0x3aa0ff);
         bench.ShadowSoon();          // the joints carry no cable: nothing to lay out again
-        if (cardId == kv.Key && armQ != null && q != null) {
-          armQ.text = string.Join("  ", q.Select(v => (v.F() * 180 / Mathf.PI).ToString("F1")));
+        if (cardShown == kv.Key && armQ != null && q != null) {
+          for (int i = 0; i < 6 && i < q.Count; i++) armQ[i].text = (q[i].F() * 180 / Mathf.PI).ToString("F1") + "°";
           armG.text = $"{g * 1000:F1} mm" + (a["held"].Has() ? $" · {a["held"].S()} 잡음" : "");
-          armEn.text = (a["en"].B() ? "켜짐 (enable)" : "꺼짐 — 제 무게로 내려앉음") + (ArmMode.TryGetValue(a["mode"].S(), out var mm) ? " · " + mm : "") + (a["st"].I() != 0 ? $" · 상태 코드 {a["st"].I()}" : "");
+          armEn.text = (a["en"].B() ? "켜짐" : "꺼짐 — 제 무게로 내려앉음") + (ArmMode.TryGetValue(a["mode"].S(), out var mm) ? " · " + mm : "") + (a["st"].I() != 0 ? $" · 상태 코드 {a["st"].I()}" : "");
         }
       }
     }
@@ -185,7 +187,7 @@ namespace BoardLab {
     void Travel() {
       float dt = Mathf.Min(0.1f, Time.unscaledDeltaTime);
       var rig = bench.rig;
-      if (control != null || ui.Typing || Ctrl) { rig.velocity = Vector3.zero; return; }
+      if (control != null || ui.Typing || ui.DialogOpen || Ctrl) { rig.velocity = Vector3.zero; return; }
       var fwd = rig.target - rig.position; fwd.y = 0;
       if (fwd.sqrMagnitude < 1e-8f) fwd = new Vector3(0, 0, -1);
       fwd.Normalize();
@@ -212,6 +214,7 @@ namespace BoardLab {
     void Keys() {
       if (Ui.LogInput && Input.anyKeyDown) foreach (var k in Displays.Keys) if (Input.GetKeyDown(k)) Debug.Log($"INPUT key {k} typing {ui.Typing} comp '{Input.compositionString}'");
       if (control != null) { ControlKeys(); return; }
+      if (ui.DialogOpen) { if (Input.GetKeyDown(KeyCode.Escape)) ui.CloseDialog(); return; }          // keys must not reach the bench behind a question
       if (ui.Typing) return;
       if (Input.GetKeyDown(KeyCode.Tab)) { SetShelf(!shelfOn, true); return; }
       if (Ctrl) {
@@ -229,7 +232,7 @@ namespace BoardLab {
       if (Input.GetKeyDown(KeyCode.Alpha1)) bench.View("home");
       if (Input.GetKeyDown(KeyCode.Alpha2)) bench.View("top");
       if (Input.GetKeyDown(KeyCode.Alpha3)) bench.View("front");
-      if (Input.GetKeyDown(KeyCode.Escape)) { bench.Select(null); ui.CloseMenu(); }
+      if (Input.GetKeyDown(KeyCode.Escape)) { if (ui.MenuOpen) ui.CloseMenu(); else if (bench.selected != null || bench.markers.Count > 0) bench.Select(null); else if (drawerOn) SetDrawer(false, null); }
       if (Input.GetKeyDown(KeyCode.Delete) && bench.selected != null) Act("remove", bench.selected);
     }
 
@@ -264,6 +267,17 @@ namespace BoardLab {
       bench.FaceScreen(monitor);        // fill the view with the screen so text is readable
       var roles = bench.conns.Where(kv => kv.Value.obj == board.id).Select(kv => bench.plugs.TryGetValue(kv.Key, out var p) ? p.owner.Role : null).ToList();
       if (!roles.Contains("usb-kbd")) ui.Toast("이 보드에는 키보드가 꽂혀 있지 않아 키 입력이 전달되지 않습니다");
+    }
+    /// The monitor was unplugged or taken away while its board was being used.
+    void ControlHook() {
+      if (control == null || (bench.entities.ContainsKey(control.monitor.id) && displays.SourceOf(control.monitor) == control.board)) return;
+      ExitControl(); ui.Toast("모니터 연결이 바뀌어 조작을 끝냈습니다");
+    }
+    /// Let go of held keys when the window loses the keyboard (Alt+Tab), or the board keeps them pressed.
+    void OnApplicationFocus(bool on) {
+      if (on || net == null) return;
+      if (control != null) { var up = new JArray(); foreach (var k in heldKeys) { var ev = Displays.KeyEvent(k, false); if (ev != null) up.Add(ev); } heldKeys.Clear(); if (up.Count > 0) SendInput(up); }
+      if (keyWin != null) ReleaseKeys(keyWin);
     }
     void ExitControl() {
       foreach (var k in heldKeys) { var ev = Displays.KeyEvent(k, false); if (ev != null && control != null) SendInput(new JArray(ev)); }
