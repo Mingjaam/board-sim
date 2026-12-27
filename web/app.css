@@ -305,7 +305,10 @@ button.mini:hover { background: #48566b; }
 #dock button.strong { color: #fff; background: var(--go); font-weight: 600; }
 #dock .ic { width: 17px; height: 17px; }
 #dock button.only { padding-inline: 8px; }
-@media (max-width: 1180px) { #dock button:not(.strong) span { display: none; } #dock button { padding-inline: 9px; } #btn-gfx span, #dock #btn-tidy span { display: none; } }
+/* Where the tool bar sits and whether it shows its labels is worked out in main.js (keepDockClear): it keeps clear
+   of the chat window. `compact` drops the labels; `lift` raises the chat when even the icons do not fit beside it. */
+#dock.compact button:not(.strong) span { display: none; } #dock.compact button { padding-inline: 9px; }
+body.dock-lift #chat { bottom: 70px; max-height: calc(100vh - 84px); } body.dock-lift #chat-bubble { bottom: 70px; }
 #ctx { min-width: 226px; padding: 6px; border-radius: 12px; font-size: 13.5px; }
 #ctx button { gap: 10px; padding: 7px 10px; border-radius: 8px; justify-content: flex-start; }
 #ctx button span { flex: 1; } #ctx .ic { width: 17px; height: 17px; color: var(--muted); }

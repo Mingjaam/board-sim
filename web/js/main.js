@@ -82,6 +82,7 @@ const VIEWER = isViewer();
 if (VIEWER) net.setViewer();
 const bench = new Bench(view, catalog, {
   send: net.send, post: net.post, toast,
+  okToUnplug: key => okToUnplug(key),
   onSelect: renderCard,
   onHover: showHover,
   onHint: t => setHint(t),
@@ -221,7 +222,7 @@ function openMenu(h, x, y) {
   if (e) {
     if (!bench.sel.has(e)) bench.select(e);
     const role = e.per?.role;
-    if (h.plug && bench.conns[h.plug.key]) add('뽑기', () => net.send('disconnect', { plug: h.plug.key }).catch(fail), '더블클릭', 'unplug');
+    if (h.plug && bench.conns[h.plug.key]) add('뽑기', async () => { if (await okToUnplug(h.plug.key)) net.send('disconnect', { plug: h.plug.key }).catch(fail); }, '더블클릭', 'unplug');
     if (h.line && bench.viaOf(h.line.owner.kind === 'cable' ? h.line.owner.plugs[0] : h.line).length) add('선 원래대로 펴기', () => bench.setVia(h.line, []), '더블클릭', 'link');
     if (e.board) {
       add('콘솔 열기', () => openConsole(e.id), '더블클릭', 'terminal');
@@ -336,9 +337,9 @@ function renderCard(e) {
     inp.oninput = () => { inp.previousElementSibling.textContent = `${inp.value} ${inp.dataset.unit}`; inp.style.setProperty('--p', `${(inp.value - inp.min) / (inp.max - inp.min) * 100}%`); };
     inp.onchange = () => net.send('prop', { id: e.id, key: inp.dataset.prop, value: Number(inp.value) });
   });
-  body.querySelectorAll('[data-unplug]').forEach(b => { b.onclick = () => { card.dataset.id = ''; net.send('disconnect', { plug: b.dataset.unplug }).catch(fail); }; });
+  body.querySelectorAll('[data-unplug]').forEach(b => { b.onclick = async () => { if (!await okToUnplug(b.dataset.unplug)) return; card.dataset.id = ''; net.send('disconnect', { plug: b.dataset.unplug }).catch(fail); }; });
   body.querySelectorAll('[data-plug]').forEach(s => { s.onchange = () => { if (!s.value) return; const [obj, port] = s.value.split('|'); card.dataset.id = ''; net.send('connect', { plug: s.dataset.plug, obj, port }).catch(fail); }; });
-  body.querySelectorAll('[data-exp]').forEach(s => { s.onchange = () => { card.dataset.id = ''; net.send('prop', { id: e.id, key: 'exp', value: s.value }).then(() => toast(s.value ? '실험을 시작합니다. 결과는 보드 화면에 나옵니다' : '실험을 멈췄습니다')).catch(fail); }; });
+  body.querySelectorAll('[data-exp]').forEach(s => { s.onchange = async () => { if (!await okToChangeExp(e, s.value)) { s.value = e.obj.props.exp || ''; return; } card.dataset.id = ''; net.send('prop', { id: e.id, key: 'exp', value: s.value }).then(() => toast(s.value ? '실험을 시작합니다. 결과는 보드 화면에 나옵니다' : '실험을 멈췄습니다')).catch(fail); }; });
   body.querySelectorAll('[data-text]').forEach(inp => { inp.onchange = () => net.send('prop', { id: e.id, key: inp.dataset.text, value: inp.value.trim() }).catch(fail); });
   body.querySelectorAll('[data-wifi]').forEach(b => {
     b.onclick = () => {
@@ -375,6 +376,39 @@ async function copyText(text) {
 }
 const boardOn = e => e.board && ['running', 'booting', 'starting'].includes(bench.status[e.id]?.state);
 
+/** The running board that goes dark if this plug comes out: an adapter's either end, or the board's SD card. */
+function boardsCutBy(key) {
+  const [id, plug] = key.split(':'), role = bench.entities.get(id)?.per?.role;
+  const b = role === 'power' && (plug === 'dc' || plug === 'ac') ? bench.hostOf(`${id}:dc`)?.host
+    : role === 'bootdisk' && plug === 'self' ? bench.hostOf(key)?.host : null;
+  return b && boardOn(b) ? [b] : [];
+}
+/** The running boards a power strip feeds. */
+const boardsOnStrip = strip => Object.entries(bench.conns).filter(([, c]) => c.obj === strip.id).flatMap(([k]) => boardsCutBy(k));
+/** The running boards that go off when this thing is taken off the bench: itself, or what its power adapter, SD card or power strip keeps running. */
+function boardsGoneWith(x) {
+  if (boardOn(x)) return [x];
+  const role = x.per?.role;
+  if (role === 'power') return boardsCutBy(`${x.id}:dc`);
+  if (role === 'bootdisk') return boardsCutBy(`${x.id}:self`);
+  if (role === 'power-strip') return boardsOnStrip(x);
+  return [];
+}
+/** Ask before pulling a plug that would switch a running board off (everyone at this bench sees it go dark). */
+async function okToUnplug(key) {
+  const [b] = boardsCutBy(key);
+  if (!b) return true;
+  const sd = bench.entities.get(key.split(':')[0])?.per?.role === 'bootdisk';
+  return ask({ title: `${nameOf(b)}의 ${sd ? 'SD 카드를' : '전원을'} 뽑을까요?`, text: `켜져 있는 보드가 바로 꺼지고 실행 중인 실험이 멈춥니다. 같은 실험실을 보는 다른 사람에게도 꺼집니다.`, ok: '뽑기', danger: true });
+}
+/** Ask before stopping or swapping the experiment a running board is in the middle of. */
+async function okToChangeExp(b, next) {
+  const now = b.obj.props.exp || '';
+  if (!now || now === next || !boardOn(b)) return true;
+  const label = k => catalog.experiments?.[k] || k;
+  return ask({ title: next ? `${nameOf(b)}의 실험을 바꿀까요?` : `${nameOf(b)}의 실험을 멈출까요?`, text: `지금 돌고 있는 "${label(now)}"이(가) 멈춥니다${next ? `. 대신 "${label(next)}"이(가) 처음부터 시작합니다` : ''}. 같은 실험실을 보는 다른 사람의 화면에서도 멈춥니다.`, ok: next ? '바꾸기' : '멈추기', danger: true });
+}
+
 async function act(name, e) {
   if (name === 'power') {
     if (boardOn(e) && !await ask({ title: `${nameOf(e)} 전원을 끌까요?`, text: '실행 중인 프로그램과 실험이 멈춥니다. 같은 실험실을 보는 다른 사람에게도 꺼집니다.', ok: '전원 끄기', danger: true })) return;
@@ -389,15 +423,19 @@ async function act(name, e) {
   if (name === 'accel') { $('#card').dataset.id = ''; net.send('prop', { id: e.id, key: 'accel', value: !e.obj.props.accel }).catch(fail); }
   if (name === 'realcam') { $('#card').dataset.id = ''; cameras.realTried = false; net.send('prop', { id: e.id, key: 'real', value: !e.obj.props.real }).then(() => setTimeout(() => { $('#card').dataset.id = ''; renderCard(e); }, 1500)).catch(fail); }
   if (name === 'pc') ws.openPC(e.per.role === 'pc' ? e : ws.pcOf(e));
-  if (name === 'armexp') { const h = armBoard(e), on = h?.obj.props.exp !== 'piper'; if (h) { $('#card').dataset.id = ''; net.send('prop', { id: h.id, key: 'exp', value: on ? 'piper' : '' }).then(() => { $('#card').dataset.id = ''; renderCard(e); toast(on ? '카메라 보정 → 시연 모으기 → 학습 → 반복을 시작합니다. 진행 상황은 보드 화면에 나옵니다' : '자동 실험을 껐습니다'); }).catch(fail); } }
+  if (name === 'armexp') { const h = armBoard(e), on = h?.obj.props.exp !== 'piper'; if (h && !on && !await okToChangeExp(h, '')) return; if (h) { $('#card').dataset.id = ''; net.send('prop', { id: h.id, key: 'exp', value: on ? 'piper' : '' }).then(() => { $('#card').dataset.id = ''; renderCard(e); toast(on ? '카메라 보정 → 시연 모으기 → 학습 → 반복을 시작합니다. 진행 상황은 보드 화면에 나옵니다' : '자동 실험을 껐습니다'); }).catch(fail); } }
   if (name === 'gui') { const on = !e.obj.props.gui; $('#card').dataset.id = ''; net.send('prop', { id: e.id, key: 'gui', value: on }).then(() => toast(on ? '데스크톱을 켜는 중입니다. 화면이 나오기까지 1분쯤 걸립니다' : '텍스트 콘솔로 돌아갑니다')).catch(fail); }
-  if (name === 'switch') { $('#card').dataset.id = ''; net.send('prop', { id: e.id, key: 'on', value: e.obj.props.on === false }).catch(fail); }
+  if (name === 'switch') {
+    const on = e.obj.props.on !== false, cut = on ? boardsOnStrip(e) : [];
+    if (cut.length && !await ask({ title: `멀티탭을 끌까요?`, text: `켜져 있는 보드 ${cut.length}대(${cut.map(nameOf).join(', ')})가 한꺼번에 꺼지고 실험이 멈춥니다. 같은 실험실을 보는 다른 사람에게도 꺼집니다.`, ok: '스위치 끄기', danger: true })) return;
+    $('#card').dataset.id = ''; net.send('prop', { id: e.id, key: 'on', value: e.obj.props.on === false }).catch(fail); }
   if (name === 'control') enterControl(e);
   if (name === 'camview') { toast('보드에서 카메라 영상을 띄우는 중입니다…'); net.send('camview', { camera: e.id, on: true }).then(() => toast('보드 모니터에 웹캠 영상이 나옵니다')).catch(fail); }
   if (name === 'camstop') net.send('camview', { camera: e.id, on: false }).then(() => toast('카메라 영상을 껐습니다')).catch(fail);
   if (name === 'remove') {
-    const all = bench.sel.size ? [...bench.sel] : [e], on = all.filter(boardOn);
-    if (on.length && !await ask({ title: `켜져 있는 보드${on.length > 1 ? ` ${on.length}대` : ''}를 치울까요?`, text: `${on.map(nameOf).join(', ')}의 전원이 꺼지고 실험이 멈춥니다.`, ok: '치우기', danger: true })) return;
+    const all = bench.sel.size ? [...bench.sel] : [e], on = [...new Set(all.flatMap(boardsGoneWith))];
+    const self = on.length && on.every(b => all.includes(b));
+    if (on.length && !await ask({ title: self ? `켜져 있는 보드${on.length > 1 ? ` ${on.length}대` : ''}를 치울까요?` : `${all.length > 1 ? `${all.length}개를` : `${nameOf(all[0])}을(를)`} 치울까요?`, text: `${on.map(nameOf).join(', ')}의 전원이 꺼지고 실험이 멈춥니다.`, ok: '치우기', danger: true })) return;
     bench.select(null);
     Promise.all(all.map(x => net.send('remove', { id: x.id }))).then(() => toast(all.length > 1 ? `${all.length}개를 치웠습니다` : `${all[0].board?.short || all[0].per?.title || all[0].type}을(를) 치웠습니다`, false, { label: '되돌리기', fn: async () => { for (const _ of all) await net.send('undo').catch(fail); } })).catch(fail);
   }
@@ -892,6 +930,48 @@ if (VIEWER) {
 } else {
   initChat(makeDraggable);
   if (!localStorage.getItem('lab.seenHelp')) { localStorage.setItem('lab.seenHelp', '1'); showHelp(); }
+  keepDockClear();
+}
+
+/**
+ * Keep the tool bar clear of the windows at the bottom of the page (the chat and its bubble, the parts shelf).
+ * It sits in the middle of the page when that is free, else in the middle of the widest free stretch; without
+ * labels if they do not fit; and if even the icons do not fit beside the chat, the chat moves up above it.
+ */
+function keepDockClear() {
+  const dock = $('#dock'), body = document.body, PAD = 12, GAP = 10;
+  const shown = el => el && !el.hidden && el.getClientRects().length > 0;      // (offsetParent is always null for these fixed panels)
+  const around = () => ['#chat', '#chat-bubble', '#parts'].map(s => $(s)).filter(shown);
+  const place = () => {
+    if (!shown(dock)) return;
+    body.classList.remove('dock-lift');
+    for (const compact of [false, true]) {
+      dock.classList.toggle('compact', compact);
+      const w = dock.offsetWidth, top = innerHeight - PAD - dock.offsetHeight;
+      // The stretches of the bottom edge that no window covers at the tool bar's height.
+      let free = [[PAD, innerWidth - PAD]];
+      for (const r of around().map(el => el.getBoundingClientRect())) {
+        if (r.bottom <= top || r.top >= innerHeight) continue;
+        const a = r.left - GAP, b = r.right + GAP;
+        free = free.flatMap(([x, y]) => (b <= x || a >= y ? [[x, y]] : [[x, Math.min(y, a)], [Math.max(x, b), y]].filter(([p, q]) => q > p)));
+      }
+      const fits = free.filter(([x, y]) => y - x >= w);
+      if (!fits.length) continue;
+      const mid = innerWidth / 2, [x, y] = fits.find(([p, q]) => p <= mid - w / 2 && q >= mid + w / 2) || fits.sort((p, q) => (q[1] - q[0]) - (p[1] - p[0]))[0];
+      dock.style.left = `${Math.min(Math.max(mid, x + w / 2), y - w / 2)}px`;
+      return;
+    }
+    // Not even the icons fit beside the chat: lift the chat (when it is in its own corner) and centre the bar.
+    body.classList.add('dock-lift');
+    dock.style.left = '';
+  };
+  let queued = false;
+  const soon = () => { if (!queued) { queued = true; requestAnimationFrame(() => { queued = false; place(); }); } };
+  addEventListener('resize', soon);
+  const watch = new MutationObserver(soon);
+  for (const el of [$('#chat'), $('#chat-bubble'), $('#parts')]) if (el) watch.observe(el, { attributes: true, attributeFilter: ['hidden', 'style', 'class'] });
+  new ResizeObserver(soon).observe(dock);
+  soon();
 }
 
 // ------------------------------------------------------------------ network

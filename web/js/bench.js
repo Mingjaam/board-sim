@@ -820,8 +820,11 @@ export class Bench {
     // A plug that is in a port (or an adapter in a socket): pull it out.
     const key = h.plug ? h.plug.key : h.entity.bodyPlug?.key;
     if (key && this.conns[key] && (h.plug || h.entity.per?.role === 'power')) {
-      const c = { ...this.conns }; delete c[key]; this.conns = c; this.dirty = true;
-      this.api.send('disconnect', { plug: key }).catch(err => this.api.toast(err.message, true));
+      (async () => {
+        if (this.api.okToUnplug && !await this.api.okToUnplug(key)) return;      // it would switch a running board off
+        const c = { ...this.conns }; delete c[key]; this.conns = c; this.dirty = true;
+        await this.api.send('disconnect', { plug: key });
+      })().catch(err => this.api.toast(err.message, true));
       return;
     }
     this.api.onActivate(h.entity, h);
@@ -1212,6 +1215,15 @@ export class Bench {
     const move = en => this.api.send('move', { id: en.id, pos: en.obj.pos, rotY: en.obj.rotY || 0, ...(en.obj.quat && en.type === 'paper' ? { quat: en.obj.quat } : {}) });
     if (d.entity?.type === 'paper') { this._settle(d.entity); placeObject(d.entity.group, d.entity.obj); this.shadowSoon(); }
     try {
+      // Pulling out (or moving elsewhere) a plug that feeds a running board: ask first. Nothing has gone to the
+      // server yet, so saying no only has to draw the plug back in its port.
+      const out = !d.via && !d.rotate && d.wasConnected && (d.entity ? d.entity.bodyPlug?.key : d.plug?.key);
+      const back = out && d.target && this.conns[out]?.obj === d.target.entity.id && this.conns[out]?.port === d.target.port.id;
+      if (out && !back && this.api.okToUnplug && !await this.api.okToUnplug(out)) {
+        for (const [en, at] of d.entity ? [[d.entity, d.start], ...d.group.map(g => [g.en, g.start])] : []) { en.group.position.copy(at); en.obj.pos = [at.x, 0, at.z]; }
+        this.dirty = true; this.shadowSoon();
+        return;
+      }
       if (d.via) await this.setVia(d.via, d.list);
       else if (d.rotate) await move(d.rotate);
       else if (d.entity) {
