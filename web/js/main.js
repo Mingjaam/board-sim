@@ -385,6 +385,15 @@ function boardsCutBy(key) {
 }
 /** The running boards a power strip feeds. */
 const boardsOnStrip = strip => Object.entries(bench.conns).filter(([, c]) => c.obj === strip.id).flatMap(([k]) => boardsCutBy(k));
+/** The running boards that go off when this thing is taken off the bench: itself, or what its power adapter, SD card or power strip keeps running. */
+function boardsGoneWith(x) {
+  if (boardOn(x)) return [x];
+  const role = x.per?.role;
+  if (role === 'power') return boardsCutBy(`${x.id}:dc`);
+  if (role === 'bootdisk') return boardsCutBy(`${x.id}:self`);
+  if (role === 'power-strip') return boardsOnStrip(x);
+  return [];
+}
 /** Ask before pulling a plug that would switch a running board off (everyone at this bench sees it go dark). */
 async function okToUnplug(key) {
   const [b] = boardsCutBy(key);
@@ -424,8 +433,9 @@ async function act(name, e) {
   if (name === 'camview') { toast('보드에서 카메라 영상을 띄우는 중입니다…'); net.send('camview', { camera: e.id, on: true }).then(() => toast('보드 모니터에 웹캠 영상이 나옵니다')).catch(fail); }
   if (name === 'camstop') net.send('camview', { camera: e.id, on: false }).then(() => toast('카메라 영상을 껐습니다')).catch(fail);
   if (name === 'remove') {
-    const all = bench.sel.size ? [...bench.sel] : [e], on = all.filter(boardOn);
-    if (on.length && !await ask({ title: `켜져 있는 보드${on.length > 1 ? ` ${on.length}대` : ''}를 치울까요?`, text: `${on.map(nameOf).join(', ')}의 전원이 꺼지고 실험이 멈춥니다.`, ok: '치우기', danger: true })) return;
+    const all = bench.sel.size ? [...bench.sel] : [e], on = [...new Set(all.flatMap(boardsGoneWith))];
+    const self = on.length && on.every(b => all.includes(b));
+    if (on.length && !await ask({ title: self ? `켜져 있는 보드${on.length > 1 ? ` ${on.length}대` : ''}를 치울까요?` : `${all.length > 1 ? `${all.length}개를` : `${nameOf(all[0])}을(를)`} 치울까요?`, text: `${on.map(nameOf).join(', ')}의 전원이 꺼지고 실험이 멈춥니다.`, ok: '치우기', danger: true })) return;
     bench.select(null);
     Promise.all(all.map(x => net.send('remove', { id: x.id }))).then(() => toast(all.length > 1 ? `${all.length}개를 치웠습니다` : `${all[0].board?.short || all[0].per?.title || all[0].type}을(를) 치웠습니다`, false, { label: '되돌리기', fn: async () => { for (const _ of all) await net.send('undo').catch(fail); } })).catch(fail);
   }
