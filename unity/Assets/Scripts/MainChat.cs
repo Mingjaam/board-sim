@@ -64,7 +64,7 @@ namespace BoardLab {
     static string ChatDoing(string t) => Regex.IsMatch(t, @"lab\.mjs (kit|add|make|connect|move)") ? "실험을 차리는 중" : t.Contains("lab.mjs print") ? "가이드를 인쇄하는 중" : t.Contains("lab.mjs") ? "보드를 살펴보는 중" : t.StartsWith("Edit") || t.StartsWith("Write") ? "코드를 고치는 중" : "생각하는 중";
     void SetChatNow(string s) { chatSay.text = s ?? CHAT_HINT; chatNow.text = s ?? ""; Ui.Show(chatSay, chatBusy || chatOver); }
     void SetChatUnread(int n) { chatUnread = n; chatNew.text = n > 9 ? "9+" : n.ToString(); Ui.Show(chatNew, n > 0); }
-    void SetChatMin(bool min) { if (!min) SetChatUnread(0);  Ui.Show(chat, !min); Ui.Show(chatBubble, min); Lab.Set("lab.chat.min", min ? "1" : null); }
+    void SetChatMin(bool min) { if (!min) SetChatUnread(0); Ui.Show(chat, !min); FitCard(); Ui.Show(chatBubble, min); Lab.Set("lab.chat.min", min ? "1" : null); }
 
     VisualElement ChatAdd(string cls, string rich) {
       var el = Ui.Lbl(rich, "msg " + cls);
@@ -110,7 +110,7 @@ namespace BoardLab {
     }
 
     void ChatSubmit() {
-      if (chatWs == null || !chatWs.IsOpen) return;
+      if (chatWs == null || !chatWs.IsOpen) { if (chatInput.value.Trim().Length > 0) ChatAdd("err", "서버와 연결이 끊겨 보내지 못했습니다. 다시 연결되면 보내 주세요."); return; }
       if (chatBusy) { chatWs.Send("{\"t\":\"stop\"}"); return; }
       string text = chatInput.value.Trim();
       if (text.Length == 0) return;

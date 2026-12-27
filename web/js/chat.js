@@ -73,7 +73,7 @@ export function initChat(makeDraggable) {
     }
     if (m.t === 'error') add('err', esc(m.text));
     if (m.t === 'edited') {
-      const el = add('note', `코드를 고쳤습니다: ${m.files.map(esc).join(', ')}<br>${m.restart ? '서버 코드가 바뀌어 <b>start.bat을 다시 실행</b>해야 반영됩니다 (켜진 보드는 꺼집니다).' : ''}${m.reload ? ' 화면 코드는 새로고침하면 반영됩니다. <button type="button">새로고침</button>' : ''}`);
+      const el = add('note', `코드를 고쳤습니다: ${m.files.map(esc).join(', ')}<br>${m.restart ? '서버 코드가 바뀌어 <b>서버를 다시 시작</b>해야 반영됩니다 (켜진 보드는 꺼집니다).' : ''}${m.reload ? ' 화면 코드는 새로고침하면 반영됩니다. <button type="button">새로고침</button>' : ''}`);
       el.querySelector('button')?.addEventListener('click', () => location.reload());
     }
     if (m.t === 'busy') setBusy(m.busy);
@@ -90,9 +90,10 @@ export function initChat(makeDraggable) {
 
   box.querySelector('form').onsubmit = e => {
     e.preventDefault();
-    if (busy) { ws.send(JSON.stringify({ t: 'stop' })); return; }
+    if (busy && ws?.readyState === 1) { ws.send(JSON.stringify({ t: 'stop' })); return; }
     const text = ta.value.trim();
-    if (!text || ws?.readyState !== 1) return;
+    if (!text) return;
+    if (ws?.readyState !== 1) { add('err', '서버와 연결이 끊겨 보내지 못했습니다. 다시 연결되면 보내 주세요.'); return; }
     ws.send(JSON.stringify({ t: 'say', text }));
     ta.value = '';
   };
