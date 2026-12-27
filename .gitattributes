@@ -1,0 +1,4 @@
+# Keep LF line ends on every machine, Windows included. The lab server is Linux: the boards fetch guest/*.sh
+# from it and run them with bash, which fails on CRLF (syntax error: unexpected end of file).
+* text=auto eol=lf
+*.bat text eol=crlf
