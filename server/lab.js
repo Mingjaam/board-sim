@@ -1147,7 +1147,7 @@ export class Lab extends EventEmitter {
         if (key === 'yolo') {
           // Say why there is no number, so a missing row reads as "not on this board" rather than a failed run.
           try { const j = JSON.parse(r.out.trim().split('\n').pop()); rec.yoloMs = j.ms; rec.yoloFps = j.fps; rec.yoloModel = `${j.model} ${j.size}px`; }
-          catch { rec.yoloNote = /^none$/m.test(r.out) ? '이 보드에는 YOLO 앱이 없습니다 (데스크톱을 켜면 함께 설치됨: gui on)' : 'YOLO 측정이 실패했습니다'; }
+          catch { rec.yoloNote = /^none$/m.test(r.out) ? '이 보드에는 YOLO 앱이 없습니다 (exp yolo로 설정하면 설치됨)' : 'YOLO 측정이 실패했습니다'; }
           continue;
         }
         rec[key] = num(r.out);

@@ -43,7 +43,8 @@ export const CONNECTORS = ${JSON.stringify(table, null, 1).replace(/\n\s*/g, ' '
 if (gaps.length) console.error(`형식을 알 수 없는 것 (검사하지 않음):\n  ${gaps.join('\n  ')}`);
 if (process.argv.includes('--check')) {
   const now = fs.existsSync(OUT) ? fs.readFileSync(OUT, 'utf8') : '';
-  if (now === text) { console.log('server/connectors.js 는 최신입니다'); process.exit(0); }
+  // Compare without \r: a Windows checkout (core.autocrlf) has CRLF line ends and would always look different.
+  if (now.replace(/\r/g, '') === text.replace(/\r/g, '')) { console.log('server/connectors.js 는 최신입니다'); process.exit(0); }
   console.log('server/connectors.js 가 모델과 다릅니다: node tools/connectors.mjs 로 다시 만드세요'); process.exit(1);
 }
 fs.writeFileSync(OUT, text);
