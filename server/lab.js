@@ -25,6 +25,16 @@ const ko = t => (CONNECTOR_KO[t] ? `${CONNECTOR_KO[t]}(${t})` : t);
  * from server/connectors.js (made from the 3D models); types are compared only when both are known, the same rule
  * as the web page (web/js/bench.js _candidates): the same connector, or jumper leads on the 40-pin header.
  */
+/** A position from a command: [x, y, z] of finite numbers (y may be left out), else an error. NaN would be saved as null. */
+function cleanPos(pos, what = '위치') {
+  // null and '' count as missing (Number() would make them 0): a NaN typed into a command arrives here as null.
+  const num = v => (v === null || v === undefined || v === '' ? NaN : Number(v));
+  const p = Array.isArray(pos) ? [num(pos[0]), pos[1] === undefined || pos[1] === null ? 0 : num(pos[1]), num(pos[2])] : [];
+  if (p.length !== 3 || !p.every(Number.isFinite)) throw new Error(`${what}가 숫자가 아닙니다: ${JSON.stringify(pos)}`);
+  return p;
+}
+const cleanRot = r => { if (r === undefined || r === null) return r; const n = r === '' ? NaN : Number(r); if (!Number.isFinite(n)) throw new Error(`방향이 숫자가 아닙니다: ${JSON.stringify(r)}`); return n; };
+
 function misfit(src, plug, dst, port) {
   const sd = BOARDS[src.type] || PERIPHERALS[src.type], dd = BOARDS[dst.type] || PERIPHERALS[dst.type];
   const sc = CONNECTORS[src.type], dc = CONNECTORS[dst.type];
@@ -134,6 +144,7 @@ export class Lab extends EventEmitter {
     // Everything that can refuse the new object is checked before the undo step, so a refused add leaves none.
     if (type === 'custom') props = { ...props, ...cleanCustom(props) };
     if (PERIPHERALS[type]?.role === 'bootdisk' && !BOARDS[props.image]) throw new Error('microSD에 담을 OS(보드 종류)를 지정해야 합니다');
+    pos = cleanPos(pos); rotY = cleanRot(rotY);
     this._mark();
     const id = this._newId(type);
     const o = { id, type, pos, rotY: rotY || 0, props: { ...props } };
@@ -157,6 +168,8 @@ export class Lab extends EventEmitter {
   moveObject(id, pos, rotY, quat) {
     const o = this.objects[id];
     if (!o) throw new Error(`없는 물체입니다: ${id}`);
+    if (pos) pos = cleanPos(pos);
+    rotY = cleanRot(rotY);
     this._mark(`move:${id}`);
     if (pos) o.pos = pos;
     if (rotY !== undefined) o.rotY = rotY;
@@ -172,8 +185,10 @@ export class Lab extends EventEmitter {
 
   /** Move several objects as one undo step: [{ id, pos, rotY }]. */
   moveMany(list) {
+    // Check the whole list first: a bad entry moves nothing and leaves no undo step.
+    const moves = (list || []).map(m => ({ id: m.id, pos: m.pos ? cleanPos(m.pos, `${m.id} 위치`) : null, rotY: cleanRot(m.rotY) }));
     this._mark();
-    for (const m of list || []) {
+    for (const m of moves) {
       const o = this.objects[m.id];
       if (!o) continue;
       if (m.pos) o.pos = m.pos;
@@ -1130,7 +1145,9 @@ export class Lab extends EventEmitter {
           continue;
         }
         if (key === 'yolo') {
-          try { const j = JSON.parse(r.out.trim().split('\n').pop()); rec.yoloMs = j.ms; rec.yoloFps = j.fps; rec.yoloModel = `${j.model} ${j.size}px`; } catch { /* not installed on this board */ }
+          // Say why there is no number, so a missing row reads as "not on this board" rather than a failed run.
+          try { const j = JSON.parse(r.out.trim().split('\n').pop()); rec.yoloMs = j.ms; rec.yoloFps = j.fps; rec.yoloModel = `${j.model} ${j.size}px`; }
+          catch { rec.yoloNote = /^none$/m.test(r.out) ? '이 보드에는 YOLO 앱이 없습니다 (데스크톱을 켜면 함께 설치됨: gui on)' : 'YOLO 측정이 실패했습니다'; }
           continue;
         }
         rec[key] = num(r.out);

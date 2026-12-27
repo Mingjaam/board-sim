@@ -206,10 +206,10 @@ export function initWorkstation({ bench, net, toast, makeDraggable, liveInfo, pr
       if (!cols.length) { host.querySelector('.bench-result').innerHTML = '<p class="muted">아직 측정한 기록이 없습니다.</p>'; return; }
       const head = `<tr><th></th>${cols.map(r => `<th>${esc(r.host)}<small>${esc(bench.catalog.boards[r.type]?.short || r.type)} · ${new Date(r.t).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' })}</small></th>`).join('')}</tr>`;
       const rows = METRICS.map(([k, label, unit, d, dir]) => {
-        const vals = cols.map(r => r[k]).filter(v => v != null);
-        if (!vals.length) return '';
+        const vals = cols.map(r => r[k]).filter(v => v != null), why = r => k.startsWith('yolo') && r[k] == null && r.yoloNote;
+        if (!vals.length && !cols.some(why)) return '';
         const best = dir > 0 ? Math.max(...vals) : Math.min(...vals);
-        return `<tr><td>${label} <small>${unit}${dir < 0 ? ' (낮을수록 빠름)' : ''}</small></td>${cols.map(r => `<td class="${r[k] === best && vals.length > 1 ? 'best' : ''}">${fmt(r[k], d)}</td>`).join('')}</tr>`;
+        return `<tr><td>${label} <small>${unit}${dir < 0 ? ' (낮을수록 빠름)' : ''}</small></td>${cols.map(r => why(r) ? `<td title="${esc(r.yoloNote)}"><small>${r.yoloNote.startsWith('이 보드') ? '앱 없음' : '실패'}</small></td>` : `<td class="${r[k] === best && vals.length > 1 ? 'best' : ''}">${fmt(r[k], d)}</td>`).join('')}</tr>`;
       }).join('');
       const prev = cols.map(r => history.filter(h => h.board === r.board).slice(-2, -1)[0]);
       const delta = prev.some(Boolean) ? `<tr><td>이전 측정 대비 <small>CPU 1코어</small></td>${cols.map((r, i) => `<td>${prev[i]?.cpu1 && r.cpu1 ? (r.cpu1 / prev[i].cpu1 * 100 - 100).toFixed(1) + ' %' : '–'}</td>`).join('')}</tr>` : '';
