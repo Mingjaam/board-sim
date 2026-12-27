@@ -23,12 +23,13 @@ if (arg === '--status') {
 }
 
 // Shell scripts with Windows line ends (CRLF) break on the boards (bash: syntax error): refuse to upload them.
-// A Windows checkout made before .gitattributes still has them: `git checkout-index -f -a` writes LF again.
+// A Windows checkout made before .gitattributes still has them. `git checkout-index -f -a` alone skips files git thinks unchanged;
+// dropping the index and resetting writes every file again with LF (uncommitted changes are lost, so commit first).
 const scripts = dir => fs.readdirSync(path.join(ROOT, dir), { withFileTypes: true }).flatMap(e => e.isDirectory() ? scripts(`${dir}/${e.name}`) : e.name.endsWith('.sh') ? [`${dir}/${e.name}`] : []);
 const crlf = [...scripts('guest'), ...fs.readdirSync(path.join(ROOT, 'tools')).filter(f => f.endsWith('.sh')).map(f => `tools/${f}`)]
   .filter(f => fs.readFileSync(path.join(ROOT, f)).includes(13));
 if (crlf.length) {
-  console.error(`오류: 줄바꿈이 CRLF인 셸 스크립트가 있어 올리지 않았습니다 (보드에서 실행되지 않음):\n  ${crlf.join('\n  ')}\n  고치기: git checkout-index -f -a  (.gitattributes 가 LF로 다시 꺼냄)`);
+  console.error(`오류: 줄바꿈이 CRLF인 셸 스크립트가 있어 올리지 않았습니다 (보드에서 실행되지 않음):\n  ${crlf.join('\n  ')}\n  고치기(커밋하지 않은 수정은 사라지니 먼저 커밋): git rm -r -q --cached . && git reset -q --hard`);
   process.exit(1);
 }
 
