@@ -15,6 +15,30 @@ import { BoardVM, createOverlay, slotPorts, macFor } from './vm.js';
 import { NetSim } from './netsim.js';
 import { UsbipServer, UvcCamera } from './usbip.js';
 import { cleanCustom } from './custom.js';
+import { CONNECTORS } from './connectors.js';
+
+/** Everyday names of the connector types, for error messages. */
+const CONNECTOR_KO = { 'usb-a': 'USB', 'usb-c': 'USB-C', 'usb-micro-b': 'Micro USB', hdmi: 'HDMI', dp: 'DP', rj45: '랜', 'dc-barrel': '전원 잭', ac: '전원 코드', dupont: '리드선', csi: '카메라 띠선', microsd: 'SD 카드', gpio40: '40핀 헤더', can: 'CAN', audio35: '오디오', fan4: '팬 헤더', 'm2-e': 'M.2' };
+const ko = t => (CONNECTOR_KO[t] ? `${CONNECTOR_KO[t]}(${t})` : t);
+/**
+ * Why plug `plug` of `src` cannot go into port `port` of `dst`, or null when it can. Names come from the catalog and
+ * from server/connectors.js (made from the 3D models); types are compared only when both are known, the same rule
+ * as the web page (web/js/bench.js _candidates): the same connector, or jumper leads on the 40-pin header.
+ */
+function misfit(src, plug, dst, port) {
+  const sd = BOARDS[src.type] || PERIPHERALS[src.type], dd = BOARDS[dst.type] || PERIPHERALS[dst.type];
+  const sc = CONNECTORS[src.type], dc = CONNECTORS[dst.type];
+  const plugs = new Set([...(sd?.plugs || []), ...Object.keys(sc?.plugs || {})]);
+  const board = BOARDS[dst.type] ? [...(dd.powerPorts || []), dd.bootMedia, ...(dd.usbPorts || []), ...(dd.displayPorts || []), dd.ethPort, 'gpio'] : [];
+  const ports = new Set([...(dd?.ports || []), ...Object.keys(dc?.ports || {}), ...board].filter(Boolean));
+  if (plugs.size && !plugs.has(plug)) return `${src.id}에는 '${plug}' 플러그가 없습니다 (있는 플러그: ${[...plugs].join(', ')})`;
+  if (!plugs.size) return `${src.id}에는 꽂을 플러그가 없습니다`;
+  if (!ports.size) return `${dst.id}에는 꽂을 포트가 없습니다`;
+  if (!ports.has(port)) return `${dst.id}에는 '${port}' 포트가 없습니다 (있는 포트: ${[...ports].join(', ')})`;
+  const a = sc?.plugs?.[plug], b = dc?.ports?.[port];
+  if (a && b && a !== b && !(b === 'gpio40' && a === 'dupont')) return `${src.id}:${plug}는 ${ko(a)} 플러그라 ${dst.id}:${port}(${ko(b)} 포트)에 꽂을 수 없습니다`;
+  return null;
+}
 
 const STATE_FILE = path.join(VMS, 'lab.json');
 const LAYOUTS = path.join(VMS, 'layouts');
@@ -107,9 +131,11 @@ export class Lab extends EventEmitter {
 
   addObject(type, pos = [0, 0, 0], props = {}, rotY = 0) {
     if (!BOARDS[type] && !PERIPHERALS[type]) throw new Error(`알 수 없는 종류: ${type}`);
+    // Everything that can refuse the new object is checked before the undo step, so a refused add leaves none.
+    if (type === 'custom') props = { ...props, ...cleanCustom(props) };
+    if (PERIPHERALS[type]?.role === 'bootdisk' && !BOARDS[props.image]) throw new Error('microSD에 담을 OS(보드 종류)를 지정해야 합니다');
     this._mark();
     const id = this._newId(type);
-    if (type === 'custom') props = { ...props, ...cleanCustom(props) };
     const o = { id, type, pos, rotY: rotY || 0, props: { ...props } };
     if (roleOf(o) === 'router') this._routerDefaults(o);
     if (PERIPHERALS[type]?.role === 'power-strip') o.props.on ??= true;
@@ -117,7 +143,6 @@ export class Lab extends EventEmitter {
     if (type === 'block') { o.props.color ??= ['red', 'blue', 'green', 'yellow'][Object.values(this.objects).filter(x => x.type === 'block').length % 4]; o.props.size ??= 0.03; }
     if (PERIPHERALS[type]?.role === 'bootdisk') {
       const b = BOARDS[o.props.image];
-      if (!b) throw new Error('microSD에 담을 OS(보드 종류)를 지정해야 합니다');
       const n = Object.values(this.objects).filter(x => x.type === 'microsd' && x.props.image === o.props.image).length + 1;
       o.props.hostname = `${b.hostnamePrefix}-${n}`;
     }
@@ -131,7 +156,7 @@ export class Lab extends EventEmitter {
   /** `quat`: full orientation, for paper leaning on or stuck to something. */
   moveObject(id, pos, rotY, quat) {
     const o = this.objects[id];
-    if (!o) return;
+    if (!o) throw new Error(`없는 물체입니다: ${id}`);
     this._mark(`move:${id}`);
     if (pos) o.pos = pos;
     if (rotY !== undefined) o.rotY = rotY;
@@ -193,8 +218,10 @@ export class Lab extends EventEmitter {
 
   /** Insert plug `plugKey` ("obj:cable") into `port` of object `obj`. */
   connect(plugKey, obj, port) {
-    const [src] = plugKey.split(':');
-    if (!this.objects[src] || !this.objects[obj]) throw new Error('없는 물체입니다');
+    const [src, plug] = plugKey.split(':');
+    if (!this.objects[src] || !this.objects[obj]) throw new Error(`없는 물체입니다: ${!this.objects[src] ? src : obj}`);
+    const why = misfit(this.objects[src], plug, this.objects[obj], port);
+    if (why) throw new Error(why);
     // The 40-pin header takes several jumper leads; every other port takes one plug.
     const shared = BOARDS[this.objects[obj].type] && port === 'gpio';
     for (const [k, c] of Object.entries(this.conns)) {
@@ -1244,7 +1271,7 @@ export class Lab extends EventEmitter {
   /** Run a shell command inside a board's OS (as root, via the guest agent). */
   exec(id, run, timeoutSec = 60) {
     const vm = this.vms.get(id);
-    if (!vm?.proc) return Promise.reject(new Error(`${id}: 보드가 꺼져 있습니다`));
+    if (!vm?.proc) return Promise.reject(new Error(BOARDS[this.objects[id]?.type] ? `${id}: 보드가 꺼져 있습니다` : `${id}: 그런 보드가 없습니다`));
     if (!vm.info) return Promise.reject(new Error(`${id}: 아직 부팅 중입니다 (게스트 에이전트 미연결)`));
     return vm.agentExec(run, timeoutSec);
   }
