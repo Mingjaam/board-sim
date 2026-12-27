@@ -118,6 +118,61 @@ function program(lab, boards, has) {
     check.push(`i2cdetect 표에 ${i2c.map(([a, n]) => `${a} (${n})`).join(', ')} 가 나온다`);
     trouble.push(['i2cdetect에 아무것도 안 나온다', 'SDA(3번)와 SCL(5번)이 바뀌지 않았는지, GND가 이어졌는지 봅니다. 버스 번호는 보드마다 다릅니다.']);
     if (has('bme280')) trouble.push(['BME280이 0x77로 나온다', '모듈의 SDO 핀 연결에 따라 주소가 0x76 또는 0x77입니다. 코드의 주소를 맞추면 됩니다.']);
+    // Plain SMBus reads with the datasheet's formulas, no sensor library: run as-is on the lab's boards (agent.py gives the
+    // same registers). Not tried on a real module.
+    if (has('bme280') || has('mpu6050')) run.push({ t: '센서 값 읽기 준비', code: 'sudo apt install -y python3-smbus' });
+    if (has('bme280')) {
+      run.push({ t: '온도·습도·기압 읽기 (bme280.py, 실행: sudo python3 bme280.py)', code: `import smbus, struct, time
+BUS, ADDR = 1, 0x76    # BUS: 위에서 확인한 번호, 0x77로 나오면 ADDR = 0x77
+s8 = lambda v: v - 256 if v > 127 else v
+b = smbus.SMBus(BUS)
+if b.read_byte_data(ADDR, 0xD0) != 0x60:
+    raise SystemExit('BME280이 아닙니다 (칩 ID 0x60이 아님)')
+cal = bytes(b.read_i2c_block_data(ADDR, 0x88, 24))
+T1, T2, T3, P1, P2, P3, P4, P5, P6, P7, P8, P9 = struct.unpack('<HhhHhhhhhhhh', cal)
+H1 = b.read_byte_data(ADDR, 0xA1)
+e = b.read_i2c_block_data(ADDR, 0xE1, 7)
+H2, H3 = struct.unpack('<h', bytes(e[0:2]))[0], e[2]
+H4 = (s8(e[3]) << 4) | (e[4] & 15)
+H5 = (s8(e[5]) << 4) | (e[4] >> 4)
+H6 = s8(e[6])
+b.write_byte_data(ADDR, 0xF2, 0x01)   # 습도 측정 켜기
+b.write_byte_data(ADDR, 0xF4, 0x27)   # 온도·기압 측정, 연속 모드
+time.sleep(0.1)
+while True:
+    d = b.read_i2c_block_data(ADDR, 0xF7, 8)
+    ap = (d[0] << 12) | (d[1] << 4) | (d[2] >> 4)
+    at = (d[3] << 12) | (d[4] << 4) | (d[5] >> 4)
+    ah = (d[6] << 8) | d[7]
+    # 데이터시트의 보정 공식 (부동소수점판)
+    tf = (at / 16384 - T1 / 1024) * T2 + (at / 131072 - T1 / 8192) ** 2 * T3
+    v1 = tf / 2 - 64000
+    v2 = (v1 * v1 * P6 / 32768 + v1 * P5 * 2) / 4 + P4 * 65536
+    v1 = (1 + (P3 * v1 * v1 / 524288 + P2 * v1) / 524288 / 32768) * P1
+    p = (1048576 - ap - v2 / 4096) * 6250 / v1
+    p += (P9 * p * p / 2147483648 + P8 * p / 32768 + P7) / 16
+    x = tf - 76800
+    h = (ah - (H4 * 64 + H5 / 16384 * x))
+    h *= H2 / 65536 * (1 + H6 / 67108864 * x * (1 + H3 / 67108864 * x))
+    h = max(0.0, min(100.0, h * (1 - H1 * h / 524288)))
+    print('%.1f C  %.1f %%  %.1f hPa' % (tf / 5120, h, p / 100))
+    time.sleep(1)` });
+      check.push('bme280.py가 1초마다 온도·습도·기압을 출력한다 (값이 0이나 터무니없는 수면 주소·배선 확인)');
+    }
+    if (has('mpu6050')) {
+      run.push({ t: '기울기 읽기 (mpu6050.py, 실행: sudo python3 mpu6050.py)', code: `import smbus, struct, math, time
+BUS, ADDR = 1, 0x68    # BUS: 위에서 확인한 번호
+b = smbus.SMBus(BUS)
+b.write_byte_data(ADDR, 0x6B, 0)    # 잠자기 해제 (전원을 넣으면 잠든 채 시작)
+while True:
+    raw = bytes(b.read_i2c_block_data(ADDR, 0x3B, 14))
+    ax, ay, az, tr, gx, gy, gz = struct.unpack('>7h', raw)
+    tilt = math.degrees(math.atan2(ax, az))    # 앞뒤(x축) 기울기
+    g = (ax / 16384, ay / 16384, az / 16384)
+    print('%.2f %.2f %.2f g  tilt %.1f deg  %.1f C' % (g + (tilt, tr / 340 + 36.53)))
+    time.sleep(0.5)` });
+      check.push('mpu6050.py를 실행하고 센서를 기울이면 tilt 값이 바뀐다 (평평하면 0° 부근, z 가속도 약 1 g)');
+    }
   }
   if (has('button') && has('led')) {
     const bz = has('buzzer');
