@@ -5,17 +5,35 @@
 LOG=/var/log/boardlab-exp.log
 say() { printf '%s\n' "$*" | tee -a "$LOG" > /dev/tty1 2>/dev/null || true; }
 banner() { printf '\033[2J\033[H\033[1;36m== %s ==\033[0m\n' "$1" > /dev/tty1 2>/dev/null || true; echo "== $1 ==" >> "$LOG"; }
-apt_install() {   # install packages; waits while the system's own updater holds the package lock
+apt_install() {   # install packages; waits while another install (the desktop setup, the system's updater) holds apt
   export DEBIAN_FRONTEND=noninteractive
   say "installing $* ..."
   lab_install "$@" && return 0          # through the lab server: works without a router
+  _apt_try "apt-get -o DPkg::Lock::Timeout=900" "$@" && return 0      # straight out (needs a router with internet)
+  local why; why=$(grep -E '^(E|Err):' "$LOG" | tail -1)
+  case "$why" in
+    *'Could not get lock'*|*'Unable to acquire'*) say "install failed: another install on this board did not finish in time (log: $LOG)" ;;
+    *) say "install failed: ${why:-unknown error} (log: $LOG)" ;;
+  esac
+  return 1
+}
+# _apt_try "<apt-get with options>" <packages>: refresh the package lists, then install. Right after the first boot
+# the desktop setup (guest/gui-setup.sh) runs apt at the same moment: the lists are locked, or not filled in yet,
+# which shows as "Unable to locate package". A lock is waited out (up to 10 min); a missing package is tried
+# again only a few times, so a board without internet is not kept waiting. Any other error is final.
+_apt_try() {
+  local apt=$1 out=/run/exp-apt-update.txt missing=0; shift
   for i in $(seq 1 40); do
-    apt-get update -q >/dev/null 2>&1
-    apt-get install -y -q "$@" >> "$LOG" 2>&1 && return 0
-    grep -q 'Could not get lock' <(tail -3 "$LOG") || break
-    sleep 15
+    if ! $apt update -q > "$out" 2>&1; then
+      grep -qE 'Could not get lock|Unable to acquire' "$out" && { sleep 15; continue; }
+    fi
+    $apt install -y -q "$@" >> "$LOG" 2>&1 && return 0
+    if tail -5 "$LOG" | grep -qE 'Could not get lock|Unable to acquire'; then sleep 15; continue; fi
+    tail -5 "$LOG" | grep -qE 'Unable to locate package|has no installation candidate' && [ $((missing += 1)) -lt 3 ] && { sleep 15; continue; }
+    return 1
   done
-  say "install failed (no internet? the router's WAN must be cabled to the internet socket)"; return 1
+  cat "$out" >> "$LOG" 2>/dev/null      # gave up waiting: keep why in the log
+  return 1
 }
 need() {   # need <command> <package>: install a tool the experiment uses
   command -v "$1" >/dev/null && return 0
@@ -37,14 +55,7 @@ GUI_USER=$(id -un 1000 2>/dev/null)
 SCREEN_W=1280; SCREEN_H=800
 lab_install() {   # packages for the lab's own windows; fetched through the lab server, so no router is needed
   export DEBIAN_FRONTEND=noninteractive
-  local px="-o Acquire::http::Proxy=http://10.0.2.2:8088"
-  for i in $(seq 1 40); do
-    apt-get $px update -q >/dev/null 2>&1
-    apt-get $px install -y -q --no-install-recommends "$@" >> "$LOG" 2>&1 && return 0
-    grep -q 'Could not get lock' <(tail -3 "$LOG") || break
-    sleep 15
-  done
-  return 1
+  _apt_try "apt-get -o Acquire::http::Proxy=http://10.0.2.2:8088 -o DPkg::Lock::Timeout=900 -o APT::Install-Recommends=false" "$@"
 }
 gui_up() { pgrep -u "$GUI_USER" -x lxpanel >/dev/null 2>&1; }
 gui_ready() {   # true once the desktop is up and the window tools are there; false: use the text console
