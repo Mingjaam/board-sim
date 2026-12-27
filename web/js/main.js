@@ -7,11 +7,13 @@ import { isViewer, initViewer } from './mobile.js';
 import { Bench, PIN_OF_LINE, placeObject } from './bench.js';
 import { Displays, keyEvent, pointerEvents, buttonEvent, wheelEvents } from './display.js';
 const pointerAt = pointerEvents;
+const wheelSteps = n => Array.from({ length: Math.min(10, Math.abs(n)) }, () => wheelEvents(n)).flat();
 import { CameraFeeds } from './camera.js';
 import { PartsShelf } from './parts.js';
 import { initWorkstation } from './workstation.js';
 import { initChat } from './chat.js';
 import { initPrint } from './print.js';
+import { input, wheelStepper } from './wheel.js';
 import { describe, STATE_LABEL, alertBox, PLUG_KO, acts, btn, facts, dot, toggle, select, fold, code, note as hint } from './card.js';
 import { icon, face } from './icons.js';
 import { ask } from './ask.js';
@@ -478,7 +480,8 @@ function openScreen(board, span = { head: 0, of: 1 }) {
   canvas.addEventListener('pointermove', ev => send(pointerEvents(uv(ev))));
   canvas.addEventListener('pointerdown', ev => { canvas.focus(); send([...pointerEvents(uv(ev)), buttonEvent(ev.button, true)]); ev.preventDefault(); });
   canvas.addEventListener('pointerup', ev => send([buttonEvent(ev.button, false)]));
-  canvas.addEventListener('wheel', ev => { send(wheelEvents(ev.deltaY)); ev.preventDefault(); }, { passive: false });
+  const scroll = wheelStepper(50);           // a touchpad swipe: one wheel click per 50 px, not one per event
+  canvas.addEventListener('wheel', ev => { const n = scroll(ev); if (n) send(wheelSteps(n)); ev.preventDefault(); }, { passive: false });
   canvas.addEventListener('contextmenu', ev => ev.preventDefault());
   el.querySelector('header button').onclick = () => { displays.pinned.delete(id); wins.delete(id); el.remove(); };
   displays.pinned.add(id);
@@ -759,9 +762,12 @@ for (const [type, down] of [['pointerdown', true], ['pointerup', false]]) {
     e.stopImmediatePropagation(); e.preventDefault();
   }, true);
 }
+const screenScroll = wheelStepper(50);
 view.addEventListener('wheel', e => {
   if (!screenHit(e)) return;
-  sendInput(wheelEvents(e.deltaY)); e.stopImmediatePropagation(); e.preventDefault();
+  const n = screenScroll(e);
+  if (n) sendInput(wheelSteps(n));
+  e.stopImmediatePropagation(); e.preventDefault();
 }, { capture: true, passive: false });
 
 addEventListener('keydown', e => {
@@ -894,6 +900,9 @@ showGfx();
 document.querySelectorAll('[data-ic]').forEach(b => b.insertAdjacentHTML('afterbegin', icon(b.dataset.ic)));
 const showHelp = () => { const d = $('#help'); d.showModal(); d.querySelector('.help-body').scrollTop = 0; };
 $('#btn-help').onclick = showHelp;
+// Touchpad or mouse wheel (web/js/wheel.js); 'auto' decides from the gestures it sees.
+$('#input-mode').value = input.mode;
+$('#input-mode').onchange = e => input.set(e.target.value);
 $('#btn-undo').onclick = () => net.send('undo').then(ok => { if (!ok) toast('더 되돌릴 것이 없습니다'); }).catch(fail);
 $('#btn-redo').onclick = () => net.send('redo').then(ok => { if (!ok) toast('다시 실행할 것이 없습니다'); }).catch(fail);
 
