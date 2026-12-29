@@ -21,9 +21,10 @@ if ! have_app; then
   have_app || { say "installing the YOLO app failed (log: /var/log/boardlab-gui.log)"; exit 1; }
   say "YOLO app installed"
 fi
-# The app was copied once, at install: take the lab's current version, so a fix reaches SD cards that already have it.
+# The agent takes the lab's current app at every boot (guest/agent.py, yolo_refresh); take it here too, so a fix
+# reaches a board at its next start of this experiment without a reboot. No answer in 10 s: the copy it has runs.
 for f in yolo_common.py yolo_cam.py yolo_bench.py; do
-  curl -fsS "http://10.0.2.2:8088/guest/yolo/$f" -o "/opt/boardlab/yolo/$f.new" && chmod 755 "/opt/boardlab/yolo/$f.new" \
+  curl -fsS --max-time 10 "http://10.0.2.2:8088/guest/yolo/$f" -o "/opt/boardlab/yolo/$f.new" && chmod 755 "/opt/boardlab/yolo/$f.new" \
     && mv "/opt/boardlab/yolo/$f.new" "/opt/boardlab/yolo/$f" || rm -f "/opt/boardlab/yolo/$f.new"
 done
 say "starting the YOLO app"
