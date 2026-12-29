@@ -99,6 +99,16 @@ export function describe(e, c) {
   return { title: p.title || e.type, sub: e.id, state, html: h };
 }
 
+/** The board's experiment: running or stopped, and its last log lines (read from the board while the card is open). */
+function expBox(s) {
+  if (!s) return '<div class="expstat"><p class="muted">실험 상태를 읽는 중…</p></div>';
+  const t = s.secs ?? 0, age = t < 60 ? '방금 시작' : t < 3600 ? `${Math.floor(t / 60)}분째` : `${Math.floor(t / 3600)}시간 ${Math.floor(t % 3600 / 60)}분째`;
+  const [cls, text] = s.running ? ['on', `실행 중 · ${age}`] : s.rc === 0 ? ['', '끝남'] : s.rc != null ? ['bad', `멈춤 · 오류로 끝남 (코드 ${s.rc})`] : ['bad', '멈춤'];
+  return `<div class="expstat ${cls}"><div><span class="dotted ${s.running ? 'on' : ''}">${esc(text)}</span><small>최근 기록</small></div>`
+    + (s.log.length ? `<pre>${s.log.map(esc).join('\n')}</pre>` : '<p class="muted">아직 기록이 없습니다</p>')
+    + (!s.running && s.rc !== 0 ? '<p class="why">멈춘 이유는 위 기록에 있습니다. 실험을 "없음"으로 했다가 다시 고르면 다시 시작합니다</p>' : '') + '</div>';
+}
+
 function boardCard(e, c, conn) {
   const b = e.board, props = e.obj.props, st = c.bench.status[e.id] || { state: 'off', msg: '' }, i = st.state === 'running' ? c.liveInfo[e.id] : null, on = st.state === 'running';
   let h = '';
@@ -122,6 +132,7 @@ function boardCard(e, c, conn) {
   if (i) h += toggle('gui', props.gui, '데스크톱 화면', !i.guiAvailable ? (props.gui ? '설치하는 중입니다 (10~20분). 끝나면 저절로 바뀝니다' : '아직 설치 안 됨. 켜면 먼저 설치합니다 (10~20분)') : props.gui ? '모니터에 바탕화면이 나옵니다' : '끄면 글자만 나오는 콘솔 화면입니다');
   h += toggle('accel', props.accel, 'AI 가속', `YOLO 등을 서버 GPU가 대신 계산합니다 (실물의 ${esc(b.accelName)} 자리)`);
   h += select('자동 실험', 'data-exp', [['', '없음', !props.exp], ...Object.entries(c.catalog.experiments || {}).map(([k, v]) => [k, v, props.exp === k])]);
+  if (on && props.exp && c.expStat) { const x = c.expStat(e); h += expBox(x?.exp === props.exp ? x : null); }
   h += fold('conn', '연결', conn, c.conn.length);
   h += fold('more', '자세히', `${st.ssh ? `<h4>SSH (서버 컴퓨터 안에서)</h4>${code(`ssh -p ${st.ssh} ${b.user}@127.0.0.1`)}` : ''}${i?.usb.length ? `<h4>인식된 USB 장치</h4><p class="note">${i.usb.map(esc).join('<br>')}</p>` : ''}<h4>실제 보드 사양</h4>${facts(b.specs.map(([k, v]) => [k, esc(v)]))}<h4>이 시뮬레이터에서의 재현</h4>${facts(b.emulation.map(([k, v]) => [k, esc(v)]))}`);
   return { title: b.short, sub: i ? `${i.hostname} · ${e.id}` : e.id, state: [st.state, STATE_LABEL[st.state] || st.state], html: h };

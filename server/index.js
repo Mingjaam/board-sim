@@ -80,6 +80,7 @@ const ops = {
   sizes: m => lab.setSizes(m.sizes),
   camshot: m => lab.camShot(m.camera),
   benchList: () => lab.benchList(),
+  expStatus: m => lab.expStatus(m.id),
   benchClear: () => lab.benchClear(),
   prop: m => lab.setProp(m.id, m.key, m.value),
   connect: m => lab.connect(m.plug, m.obj, m.port),
@@ -184,7 +185,7 @@ const handle = (req, res) => {
 
 // --- control channel -----------------------------------------------------
 const wss = new WebSocketServer({ noServer: true });
-const VIEWER_OPS = new Set(['layoutList', 'benchList', 'sizes', 'camshot']);
+const VIEWER_OPS = new Set(['layoutList', 'benchList', 'sizes', 'camshot', 'expStatus']);
 const clients = new Set();
 const broadcast = msg => { const s = JSON.stringify(msg); for (const c of clients) if (c.readyState === 1) c.send(s); };
 

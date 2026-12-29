@@ -788,10 +788,10 @@ export class Lab extends EventEmitter {
     if (vm.expKey === key || (!exp && vm.expKey === undefined)) { vm.expKey ??= key; return; }
     vm.expKey = key;
     // (its windows on the desktop are started in sessions of their own and carry this name on their command lines)
-    const stop = "[ -f /run/exp.pid ] && pkill -g $(cat /run/exp.pid) 2>/dev/null; rm -f /run/exp.pid; pkill -f '[E]XPWIN'";
+    const stop = "[ -f /run/exp.pid ] && pkill -g $(cat /run/exp.pid) 2>/dev/null; rm -f /run/exp.pid /run/exp.rc; pkill -f '[E]XPWIN'";
     if (!exp) { vm.agentSend({ cmd: 'sh', run: `${stop}; printf '\\033[2J\\033[H' > /dev/tty1` }); return; }
     const base = 'http://10.0.2.2:8088/guest/exp';
-    vm.agentSend({ cmd: 'sh', run: `${stop}; curl -fsS ${base}/common.sh -o /run/exp-common.sh && curl -fsS ${base}/${exp}.sh -o /run/exp.sh && EXP_ARGS='${args}' EXP_GUI=${gui} EXP_SCREENS=${screens} setsid bash -c 'echo $$ > /run/exp.pid; exec bash /run/exp.sh' >> /var/log/boardlab-exp.log 2>&1 &` });
+    vm.agentSend({ cmd: 'sh', run: `${stop}; curl -fsS ${base}/common.sh -o /run/exp-common.sh && curl -fsS ${base}/${exp}.sh -o /run/exp.sh && EXP_ARGS='${args}' EXP_GUI=${gui} EXP_SCREENS=${screens} setsid bash -c 'echo $$ > /run/exp.pid; bash /run/exp.sh; echo $? > /run/exp.rc' >> /var/log/boardlab-exp.log 2>&1 &` });      // exp.rc: how it ended, for the card
   }
 
   // --- robot arms ------------------------------------------------------------
@@ -1283,6 +1283,30 @@ export class Lab extends EventEmitter {
       return out;
     });
     return { objects, cables: this._cables(), layouts: this.layoutList(), desks: DESKS.map(d => ({ name: d.name, x: [d.minX + 0.04, d.maxX - 0.04], z: [d.minZ + 0.04, d.maxZ - 0.04] })), arms: this._armViews() };
+  }
+
+  /**
+   * Is the board's experiment still running, how did it end, and its last log lines (for the board's card).
+   * Read from the board on request, at most every 3 s per board however many pages ask.
+   */
+  async expStatus(id) {
+    const exp = this.objects[id]?.props.exp;
+    if (!EXPERIMENTS[exp]) return null;
+    const vm = this.vms.get(id);
+    if (!vm?.proc || !vm.info) return null;
+    const c = vm.expStat;
+    if (c && c.exp === exp && Date.now() - c.at < 3000) return c.p;
+    const p = this.exec(id, [
+      'p=$(cat /run/exp.pid 2>/dev/null); if [ -n "$p" ] && kill -0 "$p" 2>/dev/null; then echo "alive $(ps -o etimes= -p "$p" | tr -d " ")"; else echo "dead $(cat /run/exp.rc 2>/dev/null)"; fi',
+      'tail -n 4 /var/log/boardlab-exp.log 2>/dev/null | tr -d "\\r" | sed "s/\\x1b\\[[0-9;?]*[A-Za-z]//g" | cut -c1-160',
+    ].join('; '), 8).then(r => {
+      const [head = '', ...log] = String(r.out ?? "").split('\n');
+      const [st, n] = head.trim().split(/\s+/);
+      return { exp, running: st === 'alive', secs: st === 'alive' ? Number(n) || 0 : null, rc: st === 'dead' && n !== undefined && n !== '' ? Number(n) : null, log: log.filter(l => l.trim()).slice(-3) };
+    });
+    vm.expStat = { exp, at: Date.now(), p };
+    p.catch(() => { if (vm.expStat?.p === p) vm.expStat = null; });
+    return p;
   }
 
   /** Run a shell command inside a board's OS (as root, via the guest agent). */
