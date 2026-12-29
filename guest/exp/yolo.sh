@@ -6,5 +6,20 @@ U=$(ls /home | head -1)
 pgrep -u "$U" -x lxpanel >/dev/null || say "waiting for the desktop (a first start installs it, 10 to 30 minutes) ..."
 for i in $(seq 1 1200); do pgrep -u "$U" -x lxpanel >/dev/null && break; sleep 2; done
 sleep 3
+# A desktop installed for another experiment ('lite') has no YOLO app: the lab installs it only with a new desktop. Add it now.
+# The install gets a session of its own (setsid): the lab stops an experiment by killing its process group, and an apt/dpkg
+# killed halfway leaves the SD card unable to install anything. It goes on after a switch to another experiment, and
+# the lock makes a second start of this one wait for it instead of installing twice.
+have_app() { [ -f /opt/boardlab/yolo/yolo_cam.py ] && [ -f /opt/boardlab/yolo/yolov8n-320.onnx ]; }
+if ! have_app; then
+  say "the YOLO app is not on this SD card yet: installing it (5 to 15 minutes, log: /var/log/boardlab-gui.log) ..."
+  export -f have_app
+  # (flock -o: services the packages start must not inherit the lock)
+  setsid -w flock -o /run/boardlab-yolo-setup.lock bash -c 'have_app && exit 0
+    dpkg --configure -a      # finishes an install that was cut off (power, or an older version of this script)
+    curl -fsS http://10.0.2.2:8088/guest/gui-setup.sh -o /run/gui-setup-full.sh && bash /run/gui-setup-full.sh full' >> /var/log/boardlab-gui.log 2>&1 < /dev/null
+  have_app || { say "installing the YOLO app failed (log: /var/log/boardlab-gui.log)"; exit 1; }
+  say "YOLO app installed"
+fi
 pkill -f yolo_cam.py
 exec su "$U" -c 'cd /opt/boardlab/yolo && DISPLAY=:0 python3 yolo_cam.py'
