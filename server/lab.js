@@ -1298,7 +1298,8 @@ export class Lab extends EventEmitter {
     if (c && c.exp === exp && Date.now() - c.at < 3000) return c.p;
     const p = this.exec(id, [
       'p=$(cat /run/exp.pid 2>/dev/null); if [ -n "$p" ] && kill -0 "$p" 2>/dev/null; then echo "alive $(ps -o etimes= -p "$p" | tr -d " ")"; else echo "dead $(cat /run/exp.rc 2>/dev/null)"; fi',
-      'tail -n 4 /var/log/boardlab-exp.log 2>/dev/null | tr -d "\\r" | sed "s/\\x1b\\[[0-9;?]*[A-Za-z]//g" | cut -c1-160',
+      // the last 3 lines that have text: a log can end in blank lines (OpenCV puts two after each message)
+      'tail -n 40 /var/log/boardlab-exp.log 2>/dev/null | tr -d "\\r" | sed "s/\\x1b\\[[0-9;?]*[A-Za-z]//g" | grep -v "^[[:space:]]*$" | tail -n 3 | cut -c1-160',
     ].join('; '), 8).then(r => {
       const [head = '', ...log] = String(r.out ?? "").split('\n');
       const [st, n] = head.trim().split(/\s+/);
