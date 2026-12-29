@@ -21,5 +21,12 @@ if ! have_app; then
   have_app || { say "installing the YOLO app failed (log: /var/log/boardlab-gui.log)"; exit 1; }
   say "YOLO app installed"
 fi
+# The app was copied once, at install: take the lab's current version, so a fix reaches SD cards that already have it.
+for f in yolo_common.py yolo_cam.py yolo_bench.py; do
+  curl -fsS "http://10.0.2.2:8088/guest/yolo/$f" -o "/opt/boardlab/yolo/$f.new" && chmod 755 "/opt/boardlab/yolo/$f.new" \
+    && mv "/opt/boardlab/yolo/$f.new" "/opt/boardlab/yolo/$f" || rm -f "/opt/boardlab/yolo/$f.new"
+done
+say "starting the YOLO app"
 pkill -f yolo_cam.py
-exec su "$U" -c 'cd /opt/boardlab/yolo && DISPLAY=:0 python3 yolo_cam.py'
+# OPENCV_LOG_LEVEL: OpenCV's warnings (a camera that gives no picture for a while) would fill the log
+exec su "$U" -c 'cd /opt/boardlab/yolo && OPENCV_LOG_LEVEL=ERROR DISPLAY=:0 python3 yolo_cam.py'

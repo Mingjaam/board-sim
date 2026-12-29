@@ -18,12 +18,21 @@ WIN = 'YOLO Detect'
 state = {'frame': None, 'fid': 0, 'dets': [], 'ms': 0.0, 'det_fid': -1, 'cam': None, 'quit': False,
          'conf': 0.35, 'msg': 'loading model...', 'n': 0}
 lock = threading.Lock()
+_said = [None]
+
+
+def note(msg):
+    """One line to stdout (the experiment log) when the camera's state changes, not on every retry."""
+    if msg != _said[0]:
+        _said[0] = msg
+        print(msg, flush=True)
 
 
 def open_cam():
     devs = [a.dev] if a.dev else sorted(glob.glob('/dev/video*'), key=lambda p: int(''.join(filter(str.isdigit, p)) or 0))
     for d in devs:
-        cap = cv2.VideoCapture(d if cv2.__version__ >= '3.4' else int(''.join(filter(str.isdigit, d)) or 0))
+        # V4L2 by name: given a path alone, OpenCV first tries it as a GStreamer pipeline and logs an error each time
+        cap = cv2.VideoCapture(d, cv2.CAP_V4L2) if cv2.__version__ >= '3.4' else cv2.VideoCapture(int(''.join(filter(str.isdigit, d)) or 0))
         if not cap.isOpened():
             continue
         cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*'MJPG'))
@@ -50,8 +59,10 @@ def capture():
         if cap is None:
             dev, cap = open_cam()
             if cap is None:
+                note('no picture from any camera yet, waiting (the lab sends one while a web page shows the lab)')
                 with lock: state.update(cam=None, frame=None)
                 time.sleep(2); continue
+            note('camera %s open' % dev)
             with lock: state['cam'] = dev
             fails = 0
         ok, f = cap.read()
