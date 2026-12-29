@@ -301,7 +301,19 @@ const cardBusy = () => { const c = $('#card'), a = document.activeElement; retur
 const cardRest = () => setTimeout(() => { if (cardStale && bench.selected && !cardBusy()) renderCard(bench.selected); }, 60);
 $('#card').addEventListener('pointerleave', cardRest);
 $('#card').addEventListener('focusout', cardRest);
-const cardContext = { bench, catalog, liveInfo, pinOfLine: PIN_OF_LINE, pc: e => ws.state(e.id), pcOf: e => ws.pcOf(e), sourceOf: e => displays.sourceOf(e), arm: e => arms[e.id] || {}, armHtml: e => armCard(e) };
+// The selected board's experiment status, read from the board every 4 s while its card is open.
+const expStat = {};
+let expAsk = { id: null, at: 0, busy: false };
+setInterval(() => {
+  const e = bench.selected;
+  if (!cardContext.expStat || document.hidden || $('#card').hidden || bench.sel.size > 1 || !e?.board || !e.obj.props.exp || bench.status[e.id]?.state !== 'running' || expAsk.busy) return;
+  if (expAsk.id === e.id && Date.now() - expAsk.at < 4000) return;
+  expAsk = { id: e.id, at: Date.now(), busy: true };
+  net.send('expStatus', { id: e.id }).then(r => { expStat[e.id] = r; if (bench.selected === e) renderCard(e); })
+    .catch(err => { if (/unknown op/.test(err.message)) { cardContext.expStat = null; renderCard(bench.selected); } })      // a server from before this: no status box
+    .finally(() => { expAsk.busy = false; });
+}, 500);
+const cardContext = { bench, catalog, liveInfo, expStat: e => expStat[e.id], pinOfLine: PIN_OF_LINE, pc: e => ws.state(e.id), pcOf: e => ws.pcOf(e), sourceOf: e => displays.sourceOf(e), arm: e => arms[e.id] || {}, armHtml: e => armCard(e) };
 function renderCard(e) {
   const card = $('#card');
   if (!e) { card.hidden = true; cardStale = false; return; }

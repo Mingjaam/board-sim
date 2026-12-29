@@ -2,7 +2,7 @@
 const handlers = new Map();
 const pending = new Map();
 let ws, rid = 0, viewer = false;
-const READ_ONLY = new Set(['viewer', 'layoutList', 'benchList', 'sizes', 'camshot']);
+const READ_ONLY = new Set(['viewer', 'layoutList', 'benchList', 'sizes', 'camshot', 'expStatus']);
 
 /** This page only looks (phone view): it sends no changes, and tells the server so. */
 export function setViewer() { viewer = true; }
