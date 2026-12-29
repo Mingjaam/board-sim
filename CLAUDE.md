@@ -188,6 +188,7 @@ node tools/lab.mjs print <보드id> ['{"goal":"…","steps":[{"t":"제목","d":"
 - **물리에서 조심할 것**: 움직이는 몸체(팔 링크)의 회전은 쿼터니언 부호를 이전 값과 맞춰야 한다(q와 −q가 섞이면 한 바퀴 회전으로 읽혀 물체가 튕겨 나간다). 몸체는 만들 때부터 제자리에 둔다(원점에 만들었다 옮기면 지나가는 길의 물체를 친다). 손가락은 책상에 박히지 않게 팔 모델이 1.5 mm 먼저 멈춘다.
 - `server/` 에 `@dimforge/rapier3d-compat`, `jpeg-js` 가 필요하다. 서버에서 `npm install` (`PATH=$PWD/tools/env/bin:$PATH npm install`).
 - **Wi-Fi 경로는 대용량 내려받기가 매우 느리다**(약 10 KB/s, 유선은 정상). 원인은 아직 모른다. Wi-Fi만 연결된 보드에서 `apt`·`pip`으로 큰 파일을 받으면 시간 초과가 난다.
+- **서버는 `connect`를 플러그·포트 종류로 검사한다**(`server/lab.js`의 `misfit`, 웹의 `_candidates`와 같은 규칙: 같은 커넥터이거나 40핀 헤더에 리드선). 종류 표 `server/connectors.js`는 3D 모델에서 만든 것이라, 모델의 플러그·포트를 더하거나 이름을 바꾸면 `unity/tools/export-models.mjs` 뒤에 `node tools/connectors.mjs`로 다시 만든다(`--check`로 최신인지 확인). 표에 없는 종류는 이름만 카탈로그로 검사한다.
 
 ## 화면 성능 · 로딩 (2026-12-21)
 
