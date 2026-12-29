@@ -22,6 +22,17 @@ if (arg === '--status') {
   process.exit(0);
 }
 
+// Shell scripts with Windows line ends (CRLF) break on the boards (bash: syntax error): refuse to upload them.
+// A Windows checkout made before .gitattributes still has them. `git checkout-index -f -a` alone skips files git thinks unchanged;
+// dropping the index and resetting writes every file again with LF (uncommitted changes are lost, so commit first).
+const scripts = dir => fs.readdirSync(path.join(ROOT, dir), { withFileTypes: true }).flatMap(e => e.isDirectory() ? scripts(`${dir}/${e.name}`) : e.name.endsWith('.sh') ? [`${dir}/${e.name}`] : []);
+const crlf = [...scripts('guest'), ...fs.readdirSync(path.join(ROOT, 'tools')).filter(f => f.endsWith('.sh')).map(f => `tools/${f}`)]
+  .filter(f => fs.readFileSync(path.join(ROOT, f)).includes(13));
+if (crlf.length) {
+  console.error(`오류: 줄바꿈이 CRLF인 셸 스크립트가 있어 올리지 않았습니다 (보드에서 실행되지 않음):\n  ${crlf.join('\n  ')}\n  고치기(커밋하지 않은 수정은 사라지니 먼저 커밋): git rm -r -q --cached . && git reset -q --hard`);
+  process.exit(1);
+}
+
 const tools = fs.readdirSync(path.join(ROOT, 'tools')).filter(f => /\.(mjs|py|sh)$/.test(f)).map(f => `tools/${f}`);
 const tar = spawn('tar', ['-cf', '-', 'server', 'web', 'guest', 'CLAUDE.md', 'package.json', ...tools], { cwd: ROOT, stdio: ['ignore', 'pipe', 'inherit'] });
 const up = spawn('ssh', ['-o', 'BatchMode=yes', remote.ssh, `mkdir -p ${remote.dir} && tar -xf - -C ${remote.dir}`], { stdio: ['pipe', 'inherit', 'inherit'] });
