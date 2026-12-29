@@ -14,7 +14,7 @@ import { initWorkstation } from './workstation.js';
 import { initChat } from './chat.js';
 import { initPrint } from './print.js';
 import { input, wheelStepper } from './wheel.js';
-import { describe, STATE_LABEL, alertBox, PLUG_KO, acts, btn, facts, dot, toggle, select, fold, code, note as hint } from './card.js';
+import { describe, STATE_LABEL, alertBox, PLUG_KO, acts, btn, facts, dot, toggle, select, fold, code, expBox, note as hint } from './card.js';
 import { icon, face } from './icons.js';
 import { ask } from './ask.js';
 import { clampToDesk } from '/models/room.js';
@@ -309,10 +309,17 @@ setInterval(() => {
   if (!cardContext.expStat || document.hidden || $('#card').hidden || bench.sel.size > 1 || !e?.board || !e.obj.props.exp || bench.status[e.id]?.state !== 'running' || expAsk.busy) return;
   if (expAsk.id === e.id && Date.now() - expAsk.at < 4000) return;
   expAsk = { id: e.id, at: Date.now(), busy: true };
-  net.send('expStatus', { id: e.id }).then(r => { expStat[e.id] = r; if (bench.selected === e) renderCard(e); })
+  net.send('expStatus', { id: e.id }).then(r => { expStat[e.id] = r; if (bench.selected === e) { renderCard(e); if (cardStale) redrawExp(e); } })
     .catch(err => { if (/unknown op/.test(err.message)) { cardContext.expStat = null; renderCard(bench.selected); } })      // a server from before this: no status box
     .finally(() => { expAsk.busy = false; });
 }, 500);
+/** Redraw only the status box: it holds nothing to click or type in, so this is safe while the pointer is on the card. */
+function redrawExp(e) {
+  const old = $('#card-body .expstat'), s = expStat[e.id];
+  if (!old || $('#card').dataset.id !== e.id || s?.exp !== e.obj.props.exp) return;
+  const t = document.createElement('template'); t.innerHTML = expBox(s);
+  if (!old.isEqualNode(t.content.firstElementChild)) { old.replaceWith(t.content); cardHtml = ''; }
+}
 const cardContext = { bench, catalog, liveInfo, expStat: e => expStat[e.id], pinOfLine: PIN_OF_LINE, pc: e => ws.state(e.id), pcOf: e => ws.pcOf(e), sourceOf: e => displays.sourceOf(e), arm: e => arms[e.id] || {}, armHtml: e => armCard(e) };
 function renderCard(e) {
   const card = $('#card');

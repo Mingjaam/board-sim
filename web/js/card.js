@@ -100,7 +100,7 @@ export function describe(e, c) {
 }
 
 /** The board's experiment: running or stopped, and its last log lines (read from the board while the card is open). */
-function expBox(s) {
+export function expBox(s) {
   if (!s) return '<div class="expstat"><p class="muted">실험 상태를 읽는 중…</p></div>';
   const t = s.secs ?? 0, age = t < 60 ? '방금 시작' : t < 3600 ? `${Math.floor(t / 60)}분째` : `${Math.floor(t / 3600)}시간 ${Math.floor(t % 3600 / 60)}분째`;
   const [cls, text] = s.running ? ['on', `실행 중 · ${age}`] : s.rc === 0 ? ['', '끝남'] : s.rc != null ? ['bad', `멈춤 · 오류로 끝남 (코드 ${s.rc})`] : ['bad', '멈춤'];

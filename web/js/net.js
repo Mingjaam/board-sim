@@ -17,7 +17,11 @@ function emit(type, msg) { for (const fn of handlers.get(type) || []) fn(msg); }
 export function connect() {
   ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`);
   ws.onopen = () => { if (viewer) ws.send(JSON.stringify({ op: 'viewer' })); emit('open'); };
-  ws.onclose = () => { emit('close'); setTimeout(connect, 1500); };
+  ws.onclose = () => {
+    const waiting = [...pending.values()]; pending.clear();          // their answers can no longer arrive
+    for (const p of waiting) p.reject(new Error('서버 연결이 끊겨 답을 받지 못했습니다'));
+    emit('close'); setTimeout(connect, 1500);
+  };
   ws.onmessage = ev => {
     const m = JSON.parse(ev.data);
     if (m.t === 'reply') {
