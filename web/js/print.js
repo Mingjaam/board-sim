@@ -6,6 +6,7 @@ import { drawPages } from './docpages.js';
 import { A4, sheetGeometry, pageTexture } from '/models/paper.js';
 import { TRAY } from '/models/printer.js';
 import { AO_LAYER } from './batch.js';
+import { input } from './wheel.js';
 
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const nap = ms => new Promise(r => setTimeout(r, ms));
@@ -220,7 +221,10 @@ export function initPrint({ bench, net, toast, catalog, viewer }) {
     };
     addEventListener('keydown', keys, true);
     stage.addEventListener('wheel', ev => {
-      ev.preventDefault(); const r = stage.getBoundingClientRect(), x = ev.clientX - r.left - r.width / 2, y = ev.clientY - r.top - r.height / 2, z = Math.min(5, Math.max(1, zoom * Math.exp(-ev.deltaY * 0.0016)));
+      ev.preventDefault();
+      // Touchpad: a two-finger swipe slides the zoomed page, a pinch (Ctrl+wheel) zooms with a bigger factor.
+      if (input.pad(ev) && !ev.ctrlKey) { if (zoom > 1) { pan = [pan[0] - ev.deltaX, pan[1] - ev.deltaY]; place(); } return; }
+      const r = stage.getBoundingClientRect(), x = ev.clientX - r.left - r.width / 2, y = ev.clientY - r.top - r.height / 2, z = Math.min(5, Math.max(1, zoom * Math.exp(-ev.deltaY * (ev.ctrlKey ? 0.01 : 0.0016))));
       pan = z === 1 ? [0, 0] : [x - (x - pan[0]) * z / zoom, y - (y - pan[1]) * z / zoom]; zoom = z; place();
     }, { passive: false });
     let moved = false;

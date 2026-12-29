@@ -9,6 +9,7 @@ import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { Assembly } from './assemble.js';
+import { input, wheelStepper } from './wheel.js';
 import { batch, PICK_LAYER, AO_LAYER } from './batch.js';
 import { buildRoom, buildLights, buildMemo, clampToDesk, DESKS, roomReady } from '/models/room.js';
 
@@ -789,21 +790,44 @@ export class Bench {
     c.addEventListener('pointerleave', () => { this.hoverEnt = null; this.api.onHover(null); });
     c.addEventListener('dblclick', e => this._dblclick(e));
     c.addEventListener('contextmenu', e => e.preventDefault());
-    // While carrying an object, the wheel turns it instead of zooming.
+    // While carrying an object, the wheel turns it instead of zooming (a touchpad: one step per 50 px of swipe).
+    const turnSteps = wheelStepper(50, 'any');
     c.addEventListener('wheel', e => {
       const en = this.drag?.entity;
       if (!en) return;
       e.preventDefault(); e.stopImmediatePropagation();
-      this._setRot(en, (en.obj.rotY || 0) + Math.sign(e.deltaY) * (e.shiftKey ? 1 : 7.5) * Math.PI / 180);
+      const n = turnSteps(e);
+      if (n) this._setRot(en, (en.obj.rotY || 0) + n * (e.shiftKey ? 1 : 7.5) * Math.PI / 180);
     }, { capture: true, passive: false });
+    // Mouse wheel: zoom. Touchpad: a pinch (Chrome sends it as Ctrl+wheel) zooms, a two-finger swipe slides the view.
     c.addEventListener('wheel', e => {
       e.preventDefault();
       this.fly = null;
+      const pad = input.pad(e);
+      if (pad && !e.ctrlKey) { this.panBy(e.deltaX, e.deltaY); return; }
       const pivot = this.deskPoint(e) || this.controls.target.clone();
       if (pivot.distanceTo(this.controls.target) > 3) pivot.copy(this.controls.target);
-      const amount = clamp(e.deltaY, -240, 240) * 0.0016;
+      // A pinch moves 55-115 px in all, a wheel notch about 100 px at a time: the pinch needs a bigger factor.
+      const amount = e.ctrlKey ? clamp(e.deltaY, -40, 40) * 0.007 : clamp(e.deltaY, -240, 240) * 0.0016;
       this.zoom = { pivot, pending: (this.zoom?.pending || 0) + amount };
     }, { passive: false });
+  }
+
+  /** Slide the view across the room by a touchpad swipe (screen px), keeping the viewing angle; the desk follows the fingers. */
+  panBy(dx, dy) {
+    const cam = this.camera, tgt = this.controls.target, dist = cam.position.distanceTo(tgt);
+    const k = 2 * dist * Math.tan(cam.fov * Math.PI / 360) / (this.canvas.clientHeight || 1);   // metres per px at the target
+    const right = new THREE.Vector3().setFromMatrixColumn(cam.matrixWorld, 0); right.y = 0;
+    if (right.lengthSq() < 1e-8) return;
+    right.normalize();
+    const fwd = new THREE.Vector3(0, 1, 0).cross(right);                 // into the screen, along the floor
+    const tilt = Math.max(0.35, (cam.position.y - tgt.y) / (dist || 1));  // a screen px covers more floor when looking across it
+    const step = right.multiplyScalar(dx * k).addScaledVector(fwd, -dy * k / tilt);
+    // Stay over the room, as WASD does (main.js).
+    const nx = clamp(tgt.x + step.x, -2.2, 2.8), nz = clamp(tgt.z + step.z, -1.0, 2.6);
+    step.set(nx - tgt.x, 0, nz - tgt.z);
+    this.zoom = null;
+    cam.position.add(step); tgt.add(step);
   }
 
   _dblclick(e) {
@@ -930,7 +954,7 @@ export class Bench {
   _down(e) {
     if (e.button === 2) { this.rightAt = [e.clientX, e.clientY]; return; }
     if (e.button !== 0) return;
-    if (e.ctrlKey) {                               // Ctrl+drag: rubber-band selection
+    if (e.ctrlKey || e.metaKey) {                  // Ctrl+drag (or Cmd+drag on a Mac): rubber-band selection
       this.box = [e.clientX, e.clientY]; this.downAt = [e.clientX, e.clientY];
       this.controls.enabled = false; this.canvas.setPointerCapture(e.pointerId);
       return;
